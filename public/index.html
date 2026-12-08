@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Image Studio — Compressor &amp; Converter</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">Image Studio API &amp; Playground</div>
+      <nav class="nav-links">
+        <a href="/" class="active">Playground</a>
+        <a href="/docs">API Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="grid-2">
+      <section class="card">
+        <h2>Process Image (Human Demo)</h2>
+        <p class="muted">Supports JPEG, PNG, WebP, AVIF, GIF, TIFF, SVG, HEIF, BMP, ICO &amp; JXL inputs. Public demo is protected by human verification; production projects use <code>/api/v1/process</code>.</p>
+
+        <div class="tabs">
+          <button type="button" class="tab-btn active" data-input-tab="file">Upload File</button>
+          <button type="button" class="tab-btn" data-input-tab="url">Image / tmpfiles URL</button>
+        </div>
+
+        <div id="fileInputPane">
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="filePicker" accept="image/*,.bmp,.ico,.jxl,.svg,.avif,.webp,.tif,.tiff" />
+            <div id="dropLabel">Drop an image here or click to choose</div>
+            <div class="muted" id="fileMeta"></div>
+          </div>
+          <div id="vercelPayloadWarn" class="notice warn hidden">
+            File approaches Vercel's 4.5 MB JSON limit when sent as base64. For larger files on Vercel free tier, upload via a URL or <code>tmpfiles.org</code> link instead.
+          </div>
+        </div>
+
+        <div id="urlInputPane" class="hidden">
+          <label class="field">
+            <span class="lbl">Image URL or tmpfiles.org link</span>
+            <input type="url" id="imageUrl" placeholder="https://tmpfiles.org/123456/image.png" />
+          </label>
+        </div>
+
+        <form id="processForm">
+          <div class="row-2">
+            <label class="field">
+              <span class="lbl">Optimization Mode</span>
+              <select id="mode">
+                <option value="auto" selected>Auto Optimize (Recommended)</option>
+                <option value="manual">Manual Advanced</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="lbl">Target Format</span>
+              <select id="format">
+                <option value="auto" selected>auto (smart size-first)</option>
+                <option value="webp">webp</option>
+                <option value="avif">avif</option>
+                <option value="jpeg">jpeg</option>
+                <option value="png">png</option>
+                <option value="gif">gif</option>
+                <option value="tiff">tiff</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="row-2">
+            <label class="field">
+              <span class="lbl">Output Delivery</span>
+              <select id="outputType">
+                <option value="base64" selected>base64</option>
+                <option value="tmpfiles">tmpfiles.org URL</option>
+              </select>
+            </label>
+            <label class="field hidden" id="expireField">
+              <span class="lbl">tmpfiles Expiry (seconds)</span>
+              <input type="number" id="expireSeconds" min="60" max="172800" value="3600" />
+            </label>
+          </div>
+
+          <div class="section-box">
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Resize Mode</span>
+                <select id="resizeMode">
+                  <option value="none" selected>Original Size</option>
+                  <option value="percent">By Percentage (%)</option>
+                  <option value="pixels">By Pixels (W / H)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="lbl">Target Size Limit (KB, optional)</span>
+                <input type="number" id="targetSizeKb" min="1" max="100000" placeholder="e.g. 150" />
+              </label>
+            </div>
+
+            <div id="resizePercentPane" class="hidden">
+              <label class="field">
+                <span class="lbl">Scale Percentage (1–400%)</span>
+                <input type="number" id="scalePercent" min="1" max="400" value="50" />
+              </label>
+            </div>
+
+            <div id="resizePixelPane" class="hidden">
+              <div class="row-3">
+                <label class="field">
+                  <span class="lbl">Width (px)</span>
+                  <input type="number" id="width" min="1" max="16384" placeholder="auto" />
+                </label>
+                <label class="field">
+                  <span class="lbl">Height (px)</span>
+                  <input type="number" id="height" min="1" max="16384" placeholder="auto" />
+                </label>
+                <label class="field">
+                  <span class="lbl">Fit</span>
+                  <select id="fit">
+                    <option value="inside" selected>inside</option>
+                    <option value="cover">cover</option>
+                    <option value="contain">contain</option>
+                    <option value="fill">fill</option>
+                    <option value="outside">outside</option>
+                  </select>
+                </label>
+              </div>
+              <div class="checks">
+                <label><input type="checkbox" id="withoutEnlargement" checked /> Do not upscale smaller images</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <div class="checks">
+              <label><input type="checkbox" id="stripMetadata" checked /> Strip EXIF/metadata</label>
+              <label><input type="checkbox" id="autoOrient" checked /> Auto-orient EXIF</label>
+              <label><input type="checkbox" id="showAdvanced" /> Format encoder controls</label>
+            </div>
+
+            <div id="advancedPane" class="hidden">
+              <div class="row-3">
+                <label class="field">
+                  <span class="lbl">Quality (1–100)</span>
+                  <input type="number" id="quality" min="1" max="100" placeholder="auto" />
+                </label>
+                <label class="field">
+                  <span class="lbl">Effort (0–9)</span>
+                  <input type="number" id="effort" min="0" max="9" placeholder="auto" />
+                </label>
+                <label class="field">
+                  <span class="lbl">JPEG Flatten Bg</span>
+                  <input type="text" id="background" value="#ffffff" />
+                </label>
+              </div>
+
+              <div class="row-3">
+                <label class="field">
+                  <span class="lbl">Chroma</span>
+                  <select id="chromaSubsampling">
+                    <option value="">auto</option>
+                    <option value="4:2:0">4:2:0</option>
+                    <option value="4:4:4">4:4:4</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="lbl">WebP Alpha Q (0–100)</span>
+                  <input type="number" id="alphaQuality" min="0" max="100" placeholder="90" />
+                </label>
+                <label class="field">
+                  <span class="lbl">WebP Preset</span>
+                  <select id="webpPreset">
+                    <option value="">default</option>
+                    <option value="photo">photo</option>
+                    <option value="picture">picture</option>
+                    <option value="drawing">drawing</option>
+                    <option value="icon">icon</option>
+                    <option value="text">text</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="row-3">
+                <label class="field">
+                  <span class="lbl">PNG Level (0–9)</span>
+                  <input type="number" id="compressionLevel" min="0" max="9" placeholder="9" />
+                </label>
+                <label class="field">
+                  <span class="lbl">Colours (2–256)</span>
+                  <input type="number" id="colours" min="2" max="256" placeholder="256" />
+                </label>
+                <label class="field">
+                  <span class="lbl">TIFF Compression</span>
+                  <select id="tiffCompression">
+                    <option value="">auto</option>
+                    <option value="lzw">lzw</option>
+                    <option value="webp">webp</option>
+                    <option value="jpeg">jpeg</option>
+                    <option value="deflate">deflate</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="checks">
+                <label><input type="checkbox" id="lossless" /> Lossless</label>
+                <label><input type="checkbox" id="nearLossless" /> Near-lossless (WebP)</label>
+                <label><input type="checkbox" id="mozjpeg" checked /> MozJPEG</label>
+                <label><input type="checkbox" id="progressive" checked /> Progressive JPEG</label>
+                <label><input type="checkbox" id="palette" checked /> PNG Palette</label>
+                <label><input type="checkbox" id="smartSubsample" checked /> WebP Smart Subsample</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <div class="challenge-box">
+              <img id="challengeImg" alt="Human verification puzzle" />
+              <input type="text" id="challengeAnswer" inputmode="numeric" placeholder="Answer" required />
+              <button type="button" class="btn" id="refreshChallenge">New Puzzle</button>
+            </div>
+            <input type="text" id="honeypot" name="honeypot" class="hp-field" tabindex="-1" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="submitBtn">Process Image</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Result &amp; Comparison</h2>
+        <div id="statusBox" class="notice hidden"></div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="title">Input</div>
+            <div class="val" id="inputStats">—</div>
+          </div>
+          <div class="stat-card">
+            <div class="title">Output</div>
+            <div class="val" id="outputStats">—</div>
+          </div>
+        </div>
+
+        <div class="preview-box" id="previewBox">
+          <span class="muted" id="previewPlaceholder">Processed image preview appears here</span>
+          <img id="previewImg" class="hidden" alt="Processed preview" />
+        </div>
+
+        <div class="actions" id="resultActions">
+          <button type="button" class="btn hidden" id="downloadBtn">Download Image</button>
+          <button type="button" class="btn hidden" id="copyBase64Btn">Copy Base64</button>
+          <button type="button" class="btn hidden" id="copyDataUriBtn">Copy Data URI</button>
+          <a class="btn hidden" id="openTmpUrlBtn" target="_blank" rel="noopener noreferrer">Open tmpfiles Link</a>
+          <button type="button" class="btn hidden" id="copyTmpDirectBtn">Copy Direct URL</button>
+        </div>
+
+        <div class="section-box hidden" id="pipelineMetaBox">
+          <div class="muted" id="pipelineMetaText"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

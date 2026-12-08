@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>API Documentation — Image Converter &amp; Compressor</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">Image Studio API Docs</div>
+      <nav class="nav-links">
+        <a href="/">Playground</a>
+        <a href="/docs" class="active">API Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card" style="margin-bottom:1.25rem;">
+      <h2>1. Endpoints &amp; Authentication</h2>
+      <p>Send JSON <code>POST /api/v1/process</code> requests with an API key from your <code>API_KEYS</code> environment variable in either header:</p>
+      <pre>x-api-key: YOUR_API_KEY
+Authorization: Bearer YOUR_API_KEY</pre>
+      <p class="muted">Health &amp; configured limits: <code>GET /health</code> (no auth required). Homepage demo routes (<code>/api/demo/*</code>) are strictly for human visitors on <code>/</code> and never carry your API key.</p>
+      <h3>Cross-Origin Browser Calls (CORS)</h3>
+      <p>Cross-origin access to <code>/api/v1/process</code> is disabled by default. To permit trusted internal browser origins, set <code>CORS_ORIGINS="https://app.example.com,https://admin.example.com"</code> (wildcard <code>*</code> is rejected). Never embed secret API keys inside public client-side code—prefer backend calls or a server proxy.</p>
+    </section>
+
+    <section class="card" style="margin-bottom:1.25rem;">
+      <h2>2. Payload Limits &amp; tmpfiles.org Bypass</h2>
+      <p>Vercel Serverless Functions enforce a hard <strong>4.5 MB</strong> HTTP request and response payload cap (~3.2 MB raw image when base64-encoded). You can bypass this limit cleanly without external storage:</p>
+      <ul>
+        <li><strong>Large Input:</strong> Pass <code>url</code> instead of <code>base64</code>. Share links like <code>https://tmpfiles.org/12345/photo.png</code> are automatically rewritten to <code>/dl/</code> direct downloads.</li>
+        <li><strong>Large Output:</strong> Set <code>"output": "tmpfiles"</code> to upload the processed result directly to <code>tmpfiles.org</code> and return a compact JSON link (with <code>expireSeconds</code> from <code>60</code> to <code>172800</code>, default <code>3600</code>).</li>
+        <li><strong>Paid Server Scaling:</strong> Raise <code>MAX_IMAGE_BYTES</code> (default 25 MB) and <code>MAX_INPUT_PIXELS</code> (default 64 MP) via environment variables without changing code.</li>
+      </ul>
+    </section>
+
+    <section class="card" style="margin-bottom:1.25rem;">
+      <h2>3. Supported Formats &amp; Single-Pass Pipeline</h2>
+      <p><strong>Input decode:</strong> <code>jpeg</code>, <code>png</code>, <code>webp</code>, <code>avif</code>, <code>gif</code>, <code>tiff</code>, <code>svg</code>, <code>heif</code>, <code>bmp</code>, <code>ico</code> (picks largest layer), and <code>jxl</code> (JPEG XL).</p>
+      <p><strong>Output encode:</strong> <code>auto</code>, <code>jpeg</code>, <code>png</code>, <code>webp</code>, <code>avif</code>, <code>gif</code> (single frame), <code>tiff</code>.</p>
+      <p><strong>Execution order:</strong> Validate &rarr; Magic-byte Decode &rarr; EXIF Auto-Orient &rarr; Resize (<code>scalePercent</code> or pixel <code>width</code>/<code>height</code>) &rarr; Alpha Flatten (<code>jpeg</code> only) &rarr; Single Final Encode &rarr; Metadata Control &rarr; No-Bloat Guard.</p>
+      <p class="muted">In <code>mode: "auto"</code> + <code>format: "auto"</code>, the engine picks <code>webp</code> and falls back to the input format if unresized output would bloat file size (unless EXIF orientation or metadata stripping requires re-encoding).</p>
+    </section>
+
+    <section class="card" style="margin-bottom:1.25rem;">
+      <h2>4. Request Body Schema (<code>POST /api/v1/process</code>)</h2>
+      <table class="docs-table">
+        <thead>
+          <tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>base64</code> / <code>url</code></td><td>string</td><td>required (XOR)</td><td>Provide exactly one: raw/data-URI base64 OR public <code>http(s)</code> URL (SSRF-filtered).</td></tr>
+          <tr><td><code>output</code></td><td><code>"base64" | "tmpfiles"</code></td><td><code>"base64"</code></td><td>Return inline base64 JSON or upload output to tmpfiles.org.</td></tr>
+          <tr><td><code>expireSeconds</code></td><td>integer (60–172800)</td><td><code>3600</code></td><td>Retention seconds when <code>output: "tmpfiles"</code>.</td></tr>
+          <tr><td><code>includeDataUri</code></td><td>boolean</td><td><code>false</code></td><td>Include <code>dataUri</code> alongside <code>base64</code> (doubles payload size if enabled).</td></tr>
+          <tr><td><code>format</code></td><td>enum</td><td><code>"auto"</code></td><td><code>auto</code>, <code>jpeg</code>, <code>png</code>, <code>webp</code>, <code>avif</code>, <code>gif</code>, <code>tiff</code>.</td></tr>
+          <tr><td><code>mode</code></td><td><code>"auto" | "manual"</code></td><td><code>"auto"</code></td><td><code>auto</code> uses smart defaults + merges overrides; <code>manual</code> disables auto-guard.</td></tr>
+          <tr><td><code>resize.scalePercent</code></td><td>number (1–400)</td><td>—</td><td>Scale by percentage (mutually exclusive with <code>width</code>/<code>height</code>).</td></tr>
+          <tr><td><code>resize.width / height</code></td><td>int (1–16384)</td><td>—</td><td>Target pixels with <code>fit</code> (<code>inside|cover|contain|fill|outside</code>) &amp; <code>withoutEnlargement</code>.</td></tr>
+          <tr><td><code>options.quality</code></td><td>int (1–100)</td><td>format-tuned</td><td>Encoder quality across lossy/palette formats.</td></tr>
+          <tr><td><code>options.targetSizeKb</code></td><td>number (&gt; 0)</td><td>—</td><td>Binary-searches quality (25–95) to fit within target KB.</td></tr>
+          <tr><td><code>options.lossless / nearLossless</code></td><td>boolean</td><td><code>false</code></td><td>Lossless mode (WebP/AVIF/PNG) or WebP near-lossless.</td></tr>
+          <tr><td><code>options.mozjpeg / progressive / chromaSubsampling</code></td><td>bool / enum</td><td><code>true / true / 4:2:0</code></td><td>JPEG compression and subsampling (<code>4:2:0</code> or <code>4:4:4</code>).</td></tr>
+          <tr><td><code>options.palette / colours / compressionLevel / dither</code></td><td>bool / num</td><td>auto</td><td>PNG quantization (<code>libimagequant</code>) &amp; GIF palette tuning.</td></tr>
+          <tr><td><code>options.alphaQuality / smartSubsample / webpPreset</code></td><td>num / bool / enum</td><td><code>90 / true / default</code></td><td>WebP alpha layer quality &amp; preset tuning.</td></tr>
+          <tr><td><code>options.effort / tiffCompression</code></td><td>int (0–9) / enum</td><td><code>4 / auto</code></td><td>CPU effort (PNG/WebP/AVIF/GIF) or TIFF codec (<code>lzw|deflate|jpeg|webp</code>).</td></tr>
+          <tr><td><code>options.stripMetadata / autoOrient / background</code></td><td>bool / string</td><td><code>true / true / #ffffff</code></td><td>Strip EXIF/XMP/IPTC, apply EXIF rotation, and flatten alpha color for JPEG.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Error Codes</h3>
+      <p><code>400</code> validation/SSRF/unsupported format &middot; <code>401</code> invalid API key &middot; <code>413</code> payload exceeds limit &middot; <code>422</code> corrupt image &middot; <code>429</code> demo rate limit &middot; <code>502</code> upstream/tmpfiles failure &middot; <code>503</code> <code>API_KEYS</code> not configured.</p>
+    </section>
+
+    <section class="card">
+      <h2>5. Usage Examples</h2>
+
+      <h3>cURL (Base64 Input &rarr; Auto-Optimized WebP Base64 Output)</h3>
+      <pre>curl -X POST https://your-host.vercel.app/api/v1/process \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_API_KEY" \
+  -d '{
+    "base64": "iVBORw0KGgoAAAANSUhEUg...",
+    "format": "webp",
+    "resize": { "scalePercent": 50 },
+    "options": { "targetSizeKb": 120 }
+  }'</pre>
+
+      <h3>cURL (tmpfiles.org Bypass for Large Images)</h3>
+      <pre>curl -X POST https://your-host.vercel.app/api/v1/process \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{
+    "url": "https://tmpfiles.org/123456/large-photo.png",
+    "format": "avif",
+    "output": "tmpfiles",
+    "expireSeconds": 7200,
+    "options": { "quality": 60, "effort": 4 }
+  }'</pre>
+
+      <h3>JavaScript (<code>fetch</code>)</h3>
+      <pre>const res = await fetch("https://your-host.vercel.app/api/v1/process", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-api-key": process.env.IMAGE_API_KEY,
+  },
+  body: JSON.stringify({
+    base64: inputBase64,
+    format: "jpeg",
+    resize: { width: 1200, fit: "inside" },
+    options: { mozjpeg: true, quality: 82, background: "#ffffff" },
+  }),
+});
+const data = await res.json();
+console.log(data.output.bytes, data.output.savingsPercent, data.output.base64);</pre>
+
+      <h3>Python (<code>requests</code>)</h3>
+      <pre>import base64, requests
+
+with open("input.jxl", "rb") as f:
+    b64 = base64.b64encode(f.read()).decode("utf-8")
+
+resp = requests.post(
+    "https://your-host.vercel.app/api/v1/process",
+    headers={"x-api-key": "YOUR_API_KEY"},
+    json={
+        "base64": b64,
+        "format": "webp",
+        "mode": "auto",
+        "options": {"alphaQuality": 92},
+    },
+    timeout=30,
+)
+result = resp.json()
+print(result["output"]["format"], result["output"]["savingsPercent"])</pre>
+    </section>
+  </main>
+</body>
+</html>
