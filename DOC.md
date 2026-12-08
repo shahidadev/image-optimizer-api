@@ -165,8 +165,8 @@ Allows your server pipeline to upload the processed image directly to a third-pa
 | `method` | `"POST"` \| `"PUT"` | `"PUT"` for `binary`, else `"POST"` | HTTP method sent to `webhook.url`. |
 | `fileFieldName` | `string` | `"file"` | Multipart form part name carrying the image file (`multipart` only). |
 | `extraFields` | `Record<string, string>` (&le;20) | — | Extra key/value string fields included in `multipart` form or merged into `json` payload. |
-| `headers` | `Record<string, string>` (&le;30) | — | Custom HTTP headers (must match `^[A-Za-z0-9-]+$`, no `\r`, `\n`, `\0`). |
-| `cookie` | `string` (&le;4096) | — | Raw `Cookie` header string; automatically appended with `; ` if `headers` already sets `Cookie`. |
+| `headers` | `Record<string, string>` (&le;30) | — | Custom HTTP headers (names match `^[A-Za-z0-9-]+$`; values printable ASCII/tab only, control chars rejected). |
+| `cookie` | `string` (&le;4096) | — | Raw `Cookie` header string (printable ASCII/tab only; merged cleanly if `headers` also sets `Cookie`). |
 | `timeoutMs` | int `1000–30000` | `15000` | Upstream socket timeout in milliseconds. |
 
 ### Payload Formats Explained
