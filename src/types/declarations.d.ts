@@ -11,7 +11,7 @@ declare module 'decode-ico' {
   export default function decodeIco(input: Buffer | Uint8Array | ArrayBuffer): IcoImageLayer[];
 }
 
-declare module '@jsquash/jxl/decode' {
+declare module '@jsquash/jxl/decode.js' {
   export function init(wasmModule?: WebAssembly.Module): Promise<unknown>;
   export default function decode(buffer: ArrayBuffer): Promise<ImageData>;
 }

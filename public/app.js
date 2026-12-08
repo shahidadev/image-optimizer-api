@@ -179,20 +179,26 @@
     $('inputStats').textContent = `${input.format.toUpperCase()} · ${input.width}×${input.height} · ${formatBytes(input.bytes)}`;
     $('outputStats').textContent = `${output.format.toUpperCase()} · ${output.width}×${output.height} · ${formatBytes(output.bytes)} (${output.savingsPercent >= 0 ? `-${output.savingsPercent}%` : `+${Math.abs(output.savingsPercent)}%`})`;
 
-    const previewImg = $('previewImg');
+    const previewBox = $('previewBox');
+    let previewImg = $('previewImg');
     const placeholder = $('previewPlaceholder');
     const canPreview = output.format !== 'tiff';
 
-    if (canPreview && output.type === 'base64') {
-      previewImg.src = `data:${output.mimeType};base64,${output.base64}`;
-      previewImg.classList.remove('hidden');
-      placeholder.classList.add('hidden');
-    } else if (canPreview && output.type === 'tmpfiles') {
-      previewImg.src = output.directUrl;
+    if (canPreview && (output.type === 'base64' || output.type === 'tmpfiles')) {
+      if (!previewImg) {
+        previewImg = document.createElement('img');
+        previewImg.id = 'previewImg';
+        previewImg.alt = 'Processed preview';
+        previewBox.appendChild(previewImg);
+      }
+      previewImg.src =
+        output.type === 'base64'
+          ? `data:${output.mimeType};base64,${output.base64}`
+          : output.directUrl;
       previewImg.classList.remove('hidden');
       placeholder.classList.add('hidden');
     } else {
-      previewImg.classList.add('hidden');
+      if (previewImg) previewImg.remove();
       placeholder.textContent = `Processed ${output.format.toUpperCase()} ready (browser preview unavailable for TIFF).`;
       placeholder.classList.remove('hidden');
     }

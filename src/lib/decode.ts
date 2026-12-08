@@ -47,7 +47,7 @@ let jxlDecodeReady: Promise<(buf: ArrayBuffer) => Promise<ImageData>> | null = n
 async function getJxlDecoder(): Promise<(buf: ArrayBuffer) => Promise<ImageData>> {
   if (!jxlDecodeReady) {
     jxlDecodeReady = (async () => {
-      const mod = (await import('@jsquash/jxl/decode')) as unknown as {
+      const mod = (await import('@jsquash/jxl/decode.js')) as unknown as {
         init: (wasmMod?: WebAssembly.Module) => Promise<unknown>;
         default: (buffer: ArrayBuffer) => Promise<ImageData>;
       };
@@ -69,6 +69,130 @@ function hasNonOpaqueAlpha(rgba: Uint8Array | Uint8ClampedArray): boolean {
     if (rgba[i] < 255) return true;
   }
   return false;
+}
+
+const JXL_RATIOS: ReadonlyArray<[number, number]> = [
+  [0, 1],
+  [1, 1],
+  [6, 5],
+  [4, 3],
+  [3, 2],
+  [16, 9],
+  [5, 4],
+  [2, 1],
+];
+
+function extractJxlCodestream(buffer: Buffer): Buffer | null {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0x0a) {
+    return buffer;
+  }
+
+  let offset = 0;
+  const parts: Buffer[] = [];
+  while (offset + 8 <= buffer.length) {
+    const lbox = buffer.readUInt32BE(offset);
+    const tbox = buffer.subarray(offset + 4, offset + 8).toString('ascii');
+    let headerLen = 8;
+    let boxEnd: number;
+
+    if (lbox === 1) {
+      if (offset + 16 > buffer.length) break;
+      const bigLen = Number(buffer.readBigUInt64BE(offset + 8));
+      if (!Number.isSafeInteger(bigLen) || bigLen < 16) break;
+      headerLen = 16;
+      boxEnd = offset + bigLen;
+    } else if (lbox === 0) {
+      boxEnd = buffer.length;
+    } else {
+      if (lbox < 8) break;
+      boxEnd = Math.min(buffer.length, offset + lbox);
+    }
+
+    if (tbox === 'jxlc') {
+      const slice = buffer.subarray(offset + headerLen, boxEnd);
+      if (slice.length >= 2 && slice[0] === 0xff && slice[1] === 0x0a) return slice;
+      return null;
+    }
+
+    if (tbox === 'jxlp') {
+      if (offset + headerLen + 4 <= boxEnd) {
+        parts.push(buffer.subarray(offset + headerLen + 4, boxEnd));
+        if (parts.length > 0) {
+          const combined = Buffer.concat(parts);
+          if (combined.length >= 16) return combined;
+        }
+      }
+    }
+
+    if (boxEnd <= offset) break;
+    offset = boxEnd;
+  }
+
+  if (parts.length > 0) {
+    const combined = Buffer.concat(parts);
+    if (combined.length >= 2 && combined[0] === 0xff && combined[1] === 0x0a) return combined;
+  }
+  return null;
+}
+
+export function parseJxlDimensions(buffer: Buffer): { width: number; height: number } | null {
+  const cs = extractJxlCodestream(buffer);
+  if (!cs || cs.length < 4 || cs[0] !== 0xff || cs[1] !== 0x0a) return null;
+
+  let bitPos = 16; // skip 2-byte 0xFF 0x0A codestream header
+  const totalBits = cs.length * 8;
+  const readBits = (n: number): number | null => {
+    if (bitPos + n > totalBits) return null;
+    let val = 0;
+    for (let i = 0; i < n; i++) {
+      const byteIdx = (bitPos + i) >> 3;
+      const bitIdx = (bitPos + i) & 7;
+      val |= ((cs[byteIdx] >> bitIdx) & 1) << i;
+    }
+    bitPos += n;
+    return val >>> 0;
+  };
+
+  const readU32 = (): number | null => {
+    const k = readBits(2);
+    if (k === null) return null;
+    const widths = [9, 13, 18, 30] as const;
+    const v = readBits(widths[k]);
+    return v === null ? null : 1 + v;
+  };
+
+  const small = readBits(1);
+  if (small === null) return null;
+
+  let height: number | null;
+  if (small === 1) {
+    const hDiv8 = readBits(5);
+    if (hDiv8 === null) return null;
+    height = (hDiv8 + 1) * 8;
+  } else {
+    height = readU32();
+  }
+  if (height === null || height <= 0) return null;
+
+  const ratio = readBits(3);
+  if (ratio === null) return null;
+
+  let width: number | null;
+  if (ratio === 0) {
+    if (small === 1) {
+      const wDiv8 = readBits(5);
+      if (wDiv8 === null) return null;
+      width = (wDiv8 + 1) * 8;
+    } else {
+      width = readU32();
+    }
+  } else {
+    const [num, den] = JXL_RATIOS[ratio];
+    width = Math.floor((height * num) / den);
+  }
+
+  if (width === null || width <= 0) return null;
+  return { width, height };
 }
 
 export function sniffImageFormat(buffer: Buffer): InputFormat | null {
@@ -176,8 +300,21 @@ export async function decodeToSharp(
     }
     const headerW = buffer.readUInt32LE(18);
     const headerH = Math.abs(buffer.readInt32LE(22));
-    if (headerW === 0 || headerH === 0 || headerW * headerH > maxInputPixels) {
+    if (headerW === 0 || headerH === 0) {
+      throw new DecodeError(422, 'INVALID_IMAGE', 'Invalid BMP dimensions');
+    }
+    if (headerW * headerH > maxInputPixels) {
       throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'BMP dimensions exceed maximum pixel limit');
+    }
+    if (buffer.length >= 54) {
+      const bitPP = buffer.readUInt16LE(28);
+      if (bitPP < 15) {
+        const rawColors = buffer.readUInt32LE(46);
+        const paletteLen = rawColors === 0 ? 1 << bitPP : rawColors;
+        if (paletteLen > 256 || 54 + paletteLen * 4 > buffer.length) {
+          throw new DecodeError(422, 'INVALID_IMAGE', 'Invalid BMP color palette');
+        }
+      }
     }
 
     let decodedBmp: bmp.BmpDecoder;
@@ -302,6 +439,11 @@ export async function decodeToSharp(
   }
 
   if (detectedFormat === 'jxl') {
+    const headerDims = parseJxlDimensions(buffer);
+    if (headerDims && headerDims.width * headerDims.height > maxInputPixels) {
+      throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'JXL dimensions exceed maximum pixel limit');
+    }
+
     let imageData: ImageData;
     try {
       const decodeJxl = await getJxlDecoder();

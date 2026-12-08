@@ -41,9 +41,11 @@ function getClientIp(c: Context): string {
 function decodeBase64Input(raw: string, maxBytes: number): Buffer {
   let payload = raw.trim();
   if (payload.startsWith('data:')) {
-    const match = payload.match(/^data:image\/[a-z0-9.+_-]+;base64,([\s\S]+)$/i);
+    const match = payload.match(
+      /^data:(?:[a-z0-9.+_-]+\/[a-z0-9.+_-]+)?(?:;[a-z0-9.+-]+=[^;,]+)*;base64,([\s\S]+)$/i,
+    );
     if (!match) {
-      throw new ApiHttpError(400, 'INVALID_BASE64', 'Data URI must be a base64-encoded image');
+      throw new ApiHttpError(400, 'INVALID_BASE64', 'Data URI must be base64-encoded');
     }
     payload = match[1];
   }
@@ -83,9 +85,39 @@ function enforceContentLength(c: Context, maxImageBytes: number): void {
   }
 }
 
-async function readJsonBody(c: Context): Promise<unknown> {
+async function readJsonBody(c: Context, maxImageBytes: number): Promise<unknown> {
+  const maxJsonBytes = Math.ceil(maxImageBytes * 1.45) + 65_536;
+  const body = c.req.raw.body;
+  if (!body) {
+    throw new ApiHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON');
+  }
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    return await c.req.json();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxJsonBytes) {
+        await reader.cancel();
+        throw new ApiHttpError(
+          413,
+          'PAYLOAD_TOO_LARGE',
+          `Request body exceeds max allowed limit for ${maxImageBytes} byte images`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  try {
+    const text = Buffer.concat(chunks, total).toString('utf8');
+    return JSON.parse(text);
   } catch {
     throw new ApiHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON');
   }
@@ -259,7 +291,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     }
 
     enforceContentLength(c, config.maxImageBytes);
-    const raw = await readJsonBody(c);
+    const raw = await readJsonBody(c, config.maxImageBytes);
     const parsed = ProcessInputSchema.safeParse(raw);
     if (!parsed.success) {
       throw new ApiHttpError(
@@ -275,7 +307,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
 
   app.post('/api/demo/process', async (c) => {
     enforceContentLength(c, config.demoMaxImageBytes);
-    const raw = await readJsonBody(c);
+    const raw = await readJsonBody(c, config.demoMaxImageBytes);
     const parsed = DemoProcessSchema.safeParse(raw);
     if (!parsed.success) {
       throw new ApiHttpError(

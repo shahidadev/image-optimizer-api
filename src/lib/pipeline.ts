@@ -1,5 +1,5 @@
 import { type OutputInfo, type Sharp } from 'sharp';
-import { decodeToSharp, type DecodedInput, type InputFormat } from './decode.js';
+import { DecodeError, decodeToSharp, type DecodedInput, type InputFormat } from './decode.js';
 
 export type OutputFormat = 'auto' | 'jpeg' | 'png' | 'webp' | 'avif' | 'gif' | 'tiff';
 export type ConcreteFormat = Exclude<OutputFormat, 'auto'>;
@@ -83,6 +83,11 @@ function isEncodableFormat(fmt: string): fmt is ConcreteFormat {
   return ENCODABLE_SET.has(fmt);
 }
 
+function clampEffort(val: number | undefined, min: number, max: number): number | undefined {
+  if (val === undefined) return undefined;
+  return Math.min(max, Math.max(min, Math.round(val)));
+}
+
 function buildEncoderParams(
   targetFormat: ConcreteFormat,
   mode: 'auto' | 'manual',
@@ -137,7 +142,7 @@ function buildEncoderParams(
       ...(opts.compressionLevel !== undefined ? { compressionLevel: opts.compressionLevel } : {}),
       ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
       ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
-      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 1, 10) } : {}),
       ...(q !== undefined ? { quality: q } : {}),
     };
   }
@@ -160,7 +165,7 @@ function buildEncoderParams(
       ...(opts.alphaQuality !== undefined ? { alphaQuality: opts.alphaQuality } : {}),
       ...(opts.lossless !== undefined ? { lossless: opts.lossless } : {}),
       ...(opts.nearLossless !== undefined ? { nearLossless: opts.nearLossless } : {}),
-      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 0, 6) } : {}),
       ...(opts.smartSubsample !== undefined ? { smartSubsample: opts.smartSubsample } : {}),
       ...(opts.webpPreset !== undefined ? { preset: opts.webpPreset } : {}),
       ...(q !== undefined ? { quality: q } : {}),
@@ -182,7 +187,7 @@ function buildEncoderParams(
     return {
       ...base,
       ...(opts.lossless !== undefined ? { lossless: opts.lossless } : {}),
-      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 0, 9) } : {}),
       ...(opts.chromaSubsampling !== undefined ? { chromaSubsampling: opts.chromaSubsampling } : {}),
       ...(q !== undefined ? { quality: q } : {}),
     };
@@ -195,7 +200,7 @@ function buildEncoderParams(
         : { effort: 7, colours: 256 };
     return {
       ...base,
-      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 1, 10) } : {}),
       ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
       ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
     };
@@ -226,22 +231,34 @@ async function encodeOnce(
   opts: CompressionOptions,
   qualityOverride?: number,
 ): Promise<EncodedAttempt> {
-  let chain = base.clone();
-  if (targetFormat === 'jpeg' && (decoded.hasAlpha || opts.background !== undefined)) {
-    chain = chain.flatten({ background: opts.background ?? '#ffffff' });
+  try {
+    let chain = base.clone();
+    if (targetFormat === 'jpeg' && (decoded.hasAlpha || opts.background !== undefined)) {
+      chain = chain.flatten({ background: opts.background ?? '#ffffff' });
+    }
+
+    const params = buildEncoderParams(targetFormat, mode, decoded, opts, qualityOverride);
+
+    if (targetFormat === 'jpeg') chain = chain.jpeg(params);
+    else if (targetFormat === 'png') chain = chain.png(params);
+    else if (targetFormat === 'webp') chain = chain.webp(params);
+    else if (targetFormat === 'avif') chain = chain.avif(params);
+    else if (targetFormat === 'gif') chain = chain.gif(params);
+    else chain = chain.tiff(params);
+
+    const { data, info } = await chain.toBuffer({ resolveWithObject: true });
+    return { data, info, params };
+  } catch (err) {
+    if (err instanceof DecodeError) throw err;
+    const msg = err instanceof Error ? err.message : '';
+    if (/Unable to parse color|expected .* for background|color/i.test(msg)) {
+      throw new DecodeError(400, 'INVALID_OPTION', 'Invalid option or background color value');
+    }
+    if (/pixel limit|Input image exceeds/i.test(msg)) {
+      throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Image exceeds maximum pixel limit');
+    }
+    throw new DecodeError(422, 'INVALID_IMAGE', 'Corrupt or truncated image data');
   }
-
-  const params = buildEncoderParams(targetFormat, mode, decoded, opts, qualityOverride);
-
-  if (targetFormat === 'jpeg') chain = chain.jpeg(params);
-  else if (targetFormat === 'png') chain = chain.png(params);
-  else if (targetFormat === 'webp') chain = chain.webp(params);
-  else if (targetFormat === 'avif') chain = chain.avif(params);
-  else if (targetFormat === 'gif') chain = chain.gif(params);
-  else chain = chain.tiff(params);
-
-  const { data, info } = await chain.toBuffer({ resolveWithObject: true });
-  return { data, info, params };
 }
 
 async function encodeWithTargetSize(
@@ -322,14 +339,48 @@ export async function processImageBuffer(
     const factor = params.resize.scalePercent / 100;
     const width = Math.max(1, Math.round(orientedW * factor));
     const height = Math.max(1, Math.round(orientedH * factor));
+    if (width * height > maxInputPixels) {
+      throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Target resize dimensions exceed maximum pixel limit');
+    }
     base = base.resize({ width, height, fit: 'fill', withoutEnlargement: false });
     pipelineSteps.push('resize');
   } else if (hasPixelResize) {
+    const rw = params.resize?.width;
+    const rh = params.resize?.height;
+    const fit = params.resize?.fit ?? 'inside';
+    const noUpscale = params.resize?.withoutEnlargement ?? true;
+
+    let estW = orientedW;
+    let estH = orientedH;
+    if (rw !== undefined && rh !== undefined) {
+      if (fit === 'inside' || fit === 'outside') {
+        const rawRatio = fit === 'inside' ? Math.min(rw / orientedW, rh / orientedH) : Math.max(rw / orientedW, rh / orientedH);
+        const ratio = noUpscale ? Math.min(rawRatio, 1) : rawRatio;
+        estW = Math.max(1, Math.round(orientedW * ratio));
+        estH = Math.max(1, Math.round(orientedH * ratio));
+      } else {
+        estW = noUpscale ? Math.min(rw, orientedW) : rw;
+        estH = noUpscale ? Math.min(rh, orientedH) : rh;
+      }
+    } else if (rw !== undefined) {
+      const ratio = noUpscale ? Math.min(rw / orientedW, 1) : rw / orientedW;
+      estW = Math.max(1, Math.round(orientedW * ratio));
+      estH = Math.max(1, Math.round(orientedH * ratio));
+    } else if (rh !== undefined) {
+      const ratio = noUpscale ? Math.min(rh / orientedH, 1) : rh / orientedH;
+      estW = Math.max(1, Math.round(orientedW * ratio));
+      estH = Math.max(1, Math.round(orientedH * ratio));
+    }
+
+    if (estW * estH > maxInputPixels) {
+      throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Target resize dimensions exceed maximum pixel limit');
+    }
+
     base = base.resize({
-      width: params.resize?.width,
-      height: params.resize?.height,
-      fit: params.resize?.fit ?? 'inside',
-      withoutEnlargement: params.resize?.withoutEnlargement ?? true,
+      width: rw,
+      height: rh,
+      fit,
+      withoutEnlargement: noUpscale,
     });
     pipelineSteps.push('resize');
   }

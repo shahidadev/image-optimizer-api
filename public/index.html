@@ -18,6 +18,10 @@
   </header>
 
   <main class="container">
+    <div class="page-intro">
+      <h1>Image Compressor &amp; Converter</h1>
+      <p>Optimize, resize, and convert images in one pass via manual demo or automated API.</p>
+    </div>
     <div class="grid-2">
       <section class="card">
         <h2>Process Image (Human Demo)</h2>
@@ -216,7 +220,7 @@
 
           <div class="section-box">
             <div class="challenge-box">
-              <img id="challengeImg" alt="Human verification puzzle" />
+              <img id="challengeImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='56' viewBox='0 0 180 56'%3E%3Crect width='180' height='56' rx='8' fill='%230f172a'/%3E%3Ctext x='22' y='34' font-family='monospace' font-size='14' fill='%23cbd5e1'%3ELoading puzzle...%3C/text%3E%3C/svg%3E" alt="Human verification puzzle" />
               <input type="text" id="challengeAnswer" inputmode="numeric" placeholder="Answer" required />
               <button type="button" class="btn" id="refreshChallenge">New Puzzle</button>
             </div>
@@ -243,7 +247,6 @@
 
         <div class="preview-box" id="previewBox">
           <span class="muted" id="previewPlaceholder">Processed image preview appears here</span>
-          <img id="previewImg" class="hidden" alt="Processed preview" />
         </div>
 
         <div class="actions" id="resultActions">

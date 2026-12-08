@@ -147,6 +147,34 @@ describe('fetchRemoteImage', () => {
     expect(result.finalUrl).toBe('https://tmpfiles.org/dl/1234/test.png');
     expect(result.contentType).toBe('image/png');
   });
+
+  it('maps malformed redirect Location and mid-stream socket errors to TransportError instead of raw Error', async () => {
+    const badRedirectFetch = vi.fn(async () =>
+      new Response(null, { status: 302, headers: { location: 'http://[::invalid' } }),
+    );
+    await expect(
+      fetchRemoteImage('https://public.example/a.png', {
+        maxBytes: 1024,
+        lookupFn: publicLookup,
+        fetchFn: badRedirectFetch as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ status: 502, code: 'FETCH_FAILED' });
+
+    const brokenStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+        controller.error(new Error('ECONNRESET'));
+      },
+    });
+    const brokenFetch = vi.fn(async () => new Response(brokenStream, { status: 200 }));
+    await expect(
+      fetchRemoteImage('https://public.example/broken.png', {
+        maxBytes: 1024,
+        lookupFn: publicLookup,
+        fetchFn: brokenFetch as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ status: 502, code: 'FETCH_FAILED' });
+  });
 });
 
 describe('uploadToTmpfiles', () => {

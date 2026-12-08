@@ -1,7 +1,12 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { AppConfig } from '../src/lib/env.js';
+
+const require = createRequire(import.meta.url);
 
 function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -262,5 +267,97 @@ describe('HTTP API', () => {
       }),
     });
     expect(overDemoLimit.status).toBe(413);
+  });
+
+  it('accepts octet-stream data URIs, rejects chunked oversized bodies without Content-Length, returns 422 on truncated images & 400 on invalid background, and decodes JXL in compiled dist Node ESM', async () => {
+    const app = createApp({ config: makeTestConfig({ maxImageBytes: 20_000 }) });
+    const png = await sharp({
+      create: { width: 24, height: 24, channels: 3, background: { r: 20, g: 120, b: 220 } },
+    })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+
+    // Browser-emitted data:application/octet-stream;base64,... must work
+    const octetRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: `data:application/octet-stream;base64,${png.toString('base64')}`,
+        format: 'webp',
+      }),
+    });
+    expect(octetRes.status).toBe(200);
+
+    // Non-image data URI payload must fail cleanly with 400 UNSUPPORTED_FORMAT
+    const htmlRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: `data:text/html;base64,${Buffer.from('<html>hi</html>').toString('base64')}`,
+      }),
+    });
+    expect(htmlRes.status).toBe(400);
+
+    // Truncated PNG must return 422 instead of 500
+    const truncRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: png.subarray(0, Math.floor(png.length / 2)).toString('base64') }),
+    });
+    expect(truncRes.status).toBe(422);
+
+    // Invalid background color must fail with 400 instead of 500
+    const badBgRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: png.toString('base64'),
+        format: 'jpeg',
+        options: { background: 'not-a-color' },
+      }),
+    });
+    expect(badBgRes.status).toBe(400);
+
+    // Chunked body without Content-Length exceeding maxJsonBytes must return 413
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunk = new TextEncoder().encode('a'.repeat(10_000));
+        for (let i = 0; i < 12; i++) {
+          controller.enqueue(chunk);
+        }
+        controller.close();
+      },
+    });
+    const chunkedReq = new Request('http://localhost/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: chunkedStream,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const chunkedRes = await app.request(chunkedReq);
+    expect(chunkedRes.status).toBe(413);
+
+    // Compiled dist Node ESM check for JXL decoding
+    const encodeMod = (await import('@jsquash/jxl/encode')) as unknown as {
+      init: (mod?: unknown) => Promise<unknown>;
+      default: (data: { data: Uint8ClampedArray; width: number; height: number }) => Promise<ArrayBuffer>;
+    };
+    const encWasm = await WebAssembly.compile(
+      readFileSync(require.resolve('@jsquash/jxl/codec/enc/jxl_enc.wasm')),
+    );
+    await encodeMod.init(encWasm);
+    const jxlB64 = Buffer.from(
+      await encodeMod.default({
+        data: new Uint8ClampedArray(8 * 8 * 4).fill(200),
+        width: 8,
+        height: 8,
+      }),
+    ).toString('base64');
+
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { decodeToSharp } from './dist/lib/decode.js';
+      const out = await decodeToSharp(Buffer.from('${jxlB64}', 'base64'), 100000);
+      if (out.width !== 8 || out.height !== 8) process.exit(2);
+    `]);
   });
 });

@@ -167,4 +167,33 @@ describe('processImageBuffer', () => {
       expect(res.buffer.length).toBeGreaterThan(0);
     }
   });
+
+  it('rejects truncated PNG/JPEG with 422 DecodeError, clamps per-format effort, and caps upscaled output pixels', async () => {
+    const validPng = await makeGradientPng(100, 100);
+    const truncatedPng = validPng.subarray(0, Math.floor(validPng.length / 2));
+    await expect(processImageBuffer(truncatedPng, { format: 'webp' }, 10_000_000)).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_IMAGE',
+    });
+
+    const validJpg = await sharp(validPng).jpeg({ quality: 80 }).toBuffer();
+    const truncatedJpg = validJpg.subarray(0, Math.floor(validJpg.length / 2));
+    await expect(processImageBuffer(truncatedJpg, { format: 'webp' }, 10_000_000)).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_IMAGE',
+    });
+
+    // Out-of-range per-format effort values must clamp cleanly instead of throwing sharp Error
+    const webpMaxEffort = await processImageBuffer(validPng, { format: 'webp', mode: 'manual', options: { effort: 9 } }, 10_000_000);
+    expect(webpMaxEffort.outputFormat).toBe('webp');
+    const gifMinEffort = await processImageBuffer(validPng, { format: 'gif', mode: 'manual', options: { effort: 0 } }, 10_000_000);
+    expect(gifMinEffort.outputFormat).toBe('gif');
+    const pngMinEffort = await processImageBuffer(validPng, { format: 'png', mode: 'manual', options: { effort: 0, palette: true } }, 10_000_000);
+    expect(pngMinEffort.outputFormat).toBe('png');
+
+    // Upscaled output pixel count exceeding maxInputPixels must fail with 400 PIXEL_LIMIT_EXCEEDED
+    await expect(
+      processImageBuffer(validPng, { format: 'webp', resize: { scalePercent: 400 } }, 50_000),
+    ).rejects.toMatchObject({ status: 400, code: 'PIXEL_LIMIT_EXCEEDED' });
+  });
 });

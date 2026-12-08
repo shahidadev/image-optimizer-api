@@ -39,7 +39,13 @@ const OptionsSchema = z
     tiffCompression: z.enum(['lzw', 'deflate', 'jpeg', 'webp']).optional(),
     stripMetadata: z.boolean().optional(),
     autoOrient: z.boolean().optional(),
-    background: z.string().trim().min(1).max(32).optional(),
+    background: z
+      .string()
+      .trim()
+      .min(1)
+      .max(32)
+      .regex(/^(#[0-9a-f]{3,8}|rgb\([^)]+\)|rgba\([^)]+\)|[a-z]{3,20})$/i, 'Invalid background color format')
+      .optional(),
   })
   .strict();
 

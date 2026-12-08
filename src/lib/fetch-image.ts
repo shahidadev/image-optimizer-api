@@ -147,13 +147,13 @@ export function isPublicIp(rawIp: string): boolean {
   return false;
 }
 
-async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): Promise<LookupRecord> {
+async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): Promise<LookupRecord[]> {
   const cleanHost = hostname.replace(/^\[|\]$/g, '');
   if (net.isIP(cleanHost) !== 0) {
     if (!isPublicIp(cleanHost)) {
       throw new TransportError(400, 'SSRF_BLOCKED', 'Access to private or reserved IP addresses is forbidden');
     }
-    return { address: cleanHost, family: net.isIP(cleanHost) };
+    return [{ address: cleanHost, family: net.isIP(cleanHost) }];
   }
 
   let records: LookupRecord[];
@@ -173,14 +173,15 @@ async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): 
     }
   }
 
-  return records[0];
+  return records;
 }
 
 function pinnedNodeFetch(
   url: URL,
-  pinned: LookupRecord,
+  pinnedRecords: LookupRecord[],
   signal: AbortSignal,
 ): Promise<Response> {
+  const primary = pinnedRecords[0];
   return new Promise((resolve, reject) => {
     const onResponse = (res: http.IncomingMessage) => {
       const headers = new Headers();
@@ -211,9 +212,9 @@ function pinnedNodeFetch(
         cb: (err: NodeJS.ErrnoException | null, address: unknown, family?: number) => void,
       ) => {
         if (options?.all) {
-          cb(null, [{ address: pinned.address, family: pinned.family }]);
+          cb(null, pinnedRecords.map((r) => ({ address: r.address, family: r.family })));
         } else {
-          cb(null, pinned.address, pinned.family);
+          cb(null, primary.address, primary.family);
         }
       }) as net.LookupFunction,
     };
@@ -329,7 +330,13 @@ export async function fetchRemoteImage(
       if (hop === maxRedirects) {
         throw new TransportError(400, 'TOO_MANY_REDIRECTS', 'Too many HTTP redirects while fetching image');
       }
-      currentUrl = normalizeTmpfilesUrl(new URL(location, currentUrl).toString());
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        throw new TransportError(502, 'FETCH_FAILED', 'Upstream returned malformed redirect Location');
+      }
+      currentUrl = normalizeTmpfilesUrl(nextUrl);
       continue;
     }
 
@@ -338,7 +345,16 @@ export async function fetchRemoteImage(
       throw new TransportError(502, 'UPSTREAM_ERROR', `Remote server returned HTTP ${res.status}`);
     }
 
-    const buffer = await readStreamWithLimit(res, opts.maxBytes);
+    let buffer: Buffer;
+    try {
+      buffer = await readStreamWithLimit(res, opts.maxBytes);
+    } catch (err) {
+      if (err instanceof TransportError) throw err;
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        throw new TransportError(504, 'FETCH_TIMEOUT', 'Remote image fetch timed out');
+      }
+      throw new TransportError(502, 'FETCH_FAILED', 'Failed while reading remote image stream');
+    }
     if (buffer.length === 0) {
       throw new TransportError(400, 'EMPTY_IMAGE', 'Remote URL returned an empty body');
     }

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import bmp from 'bmp-js';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { decodeToSharp, DecodeError, sniffImageFormat } from '../src/lib/decode.js';
+import { decodeToSharp, DecodeError, parseJxlDimensions, sniffImageFormat } from '../src/lib/decode.js';
 
 const require = createRequire(import.meta.url);
 
@@ -133,6 +133,60 @@ describe('decodeToSharp', () => {
     });
     await expect(decodeToSharp(Buffer.from('BMcorrupt'), 100_000)).rejects.toMatchObject({
       status: 422,
+    });
+  });
+
+  it('rejects JXL decompression bombs before WASM decode, rejects BMP palette bombs & zero dims with 422, and runs in compiled Node ESM', async () => {
+    // Real 200x200 JXL (~small compressed payload) against maxInputPixels=5000 must fail BEFORE WASM decode
+    const encodeMod = (await import('@jsquash/jxl/encode')) as unknown as {
+      init: (mod?: unknown) => Promise<unknown>;
+      default: (data: { data: Uint8ClampedArray; width: number; height: number }) => Promise<ArrayBuffer>;
+    };
+    const encWasm = await WebAssembly.compile(
+      readFileSync(require.resolve('@jsquash/jxl/codec/enc/jxl_enc.wasm')),
+    );
+    await encodeMod.init(encWasm);
+    const jxl200 = Buffer.from(
+      await encodeMod.default({
+        data: new Uint8ClampedArray(200 * 200 * 4).fill(128),
+        width: 200,
+        height: 200,
+      }),
+    );
+
+    expect(parseJxlDimensions(jxl200)).toEqual({ width: 200, height: 200 });
+    await expect(decodeToSharp(jxl200, 5_000)).rejects.toMatchObject({
+      status: 400,
+      code: 'PIXEL_LIMIT_EXCEEDED',
+    });
+
+    // BMP with 0 width -> 422 INVALID_IMAGE
+    const zeroBmp = Buffer.alloc(54);
+    zeroBmp.write('BM', 0, 'ascii');
+    zeroBmp.writeUInt32LE(54, 10);
+    zeroBmp.writeUInt32LE(40, 14);
+    zeroBmp.writeUInt32LE(0, 18);
+    zeroBmp.writeInt32LE(10, 22);
+    zeroBmp.writeUInt16LE(1, 26);
+    zeroBmp.writeUInt16LE(24, 28);
+    await expect(decodeToSharp(zeroBmp, 100_000)).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_IMAGE',
+    });
+
+    // 54-byte 8-bit BMP claiming 500,000,000 palette colors -> 422 INVALID_IMAGE without OOM
+    const bombBmp = Buffer.alloc(54);
+    bombBmp.write('BM', 0, 'ascii');
+    bombBmp.writeUInt32LE(54, 10);
+    bombBmp.writeUInt32LE(40, 14);
+    bombBmp.writeUInt32LE(2, 18);
+    bombBmp.writeInt32LE(2, 22);
+    bombBmp.writeUInt16LE(1, 26);
+    bombBmp.writeUInt16LE(8, 28);
+    bombBmp.writeUInt32LE(500_000_000, 46);
+    await expect(decodeToSharp(bombBmp, 100_000)).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_IMAGE',
     });
   });
 });
