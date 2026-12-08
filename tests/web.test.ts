@@ -21,6 +21,8 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(stylesCss.length).toBeGreaterThan(100);
     expect(appJs).toContain('/api/demo/challenge');
     expect(appJs).toContain('/api/demo/process');
+    expect(appJs).toContain('data.svgDataUri');
+    expect(appJs).not.toContain('data.svg)');
     expect(appJs).not.toContain('/api/v1/process');
     expect(appJs).not.toMatch(/x-api-key|API_KEYS|CHALLENGE_SECRET|IMGBB_API_KEY/i);
     expect(indexHtml).not.toMatch(/API_KEYS|CHALLENGE_SECRET|IMGBB_API_KEY|dev-secret-key/i);
@@ -107,7 +109,16 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(docsHtml).toContain('Authorization: Bearer');
     expect(docsHtml).toContain('CORS_ORIGINS');
     expect(docsHtml).toContain('4.5 MB');
+    expect(docsHtml).toContain('504');
     expect(docsHtml).toContain('fetch(');
     expect(docsHtml).toContain('requests.post');
+
+    expect(docsHtml).not.toContain('64 base chars');
+    expect(docsHtml).toContain('80');
+    expect(docMd).toContain('svgDataUri');
+    expect(docMd).toContain('src/index.ts');
+    expect(docMd).not.toContain('api/index.ts');
+    expect(docMd).not.toContain('src/lib/challenge.ts');
+    expect(docMd).toContain('encode:webp');
   });
 });

@@ -114,6 +114,31 @@ describe('uploadToImgbb', () => {
 
     expect(caught).toBeDefined();
     expect(caught?.message).not.toContain('my-super-secret-key-999');
+
+    const timeoutErr = Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+    await expect(
+      uploadToImgbb({
+        buffer: Buffer.from('img'),
+        filename: 'a.webp',
+        name: 'a',
+        mimeType: 'image/webp',
+        apiKey: 'secret-key',
+        fetchFn: vi.fn(async () => {
+          throw timeoutErr;
+        }) as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ status: 504, code: 'FETCH_TIMEOUT' });
+
+    await expect(
+      uploadToImgbb({
+        buffer: Buffer.from('img'),
+        filename: 'a.webp',
+        name: 'a',
+        mimeType: 'image/webp',
+        apiKey: 'secret-key',
+        fetchFn: vi.fn(async () => new Response('gateway down', { status: 502 })) as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ status: 502, code: 'IMGBB_UPLOAD_FAILED' });
   });
 });
 
@@ -211,6 +236,46 @@ describe('uploadToWebhook', () => {
   });
 
   it('rejects CRLF headers, forbidden headers, SSRF private IPs, redirects, and surfaces upstream 4xx as 502', async () => {
+    await expect(
+      uploadToWebhook({
+        target: {
+          url: 'https://hooks.example.com/up',
+          cookie: 'sid=1\r\nEvil: true',
+        },
+        image: sampleImage,
+        lookupFn: publicLookup,
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_HEADER' });
+
+    await expect(
+      uploadToWebhook({
+        target: {
+          url: 'https://hooks.example.com/up',
+          headers: { 'x-bad': 'val\u0007bell' },
+        },
+        image: sampleImage,
+        lookupFn: publicLookup,
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_HEADER' });
+
+    const mergedCookieFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers['Cookie']).toBe('a=1; b=2; c=3');
+      expect(headers['cookie']).toBeUndefined();
+      return new Response(null, { status: 204 });
+    });
+    const out204 = await uploadToWebhook({
+      target: {
+        url: 'https://hooks.example.com/up',
+        headers: { cookie: 'a=1', Cookie: 'b=2' },
+        cookie: 'c=3',
+      },
+      image: sampleImage,
+      lookupFn: publicLookup,
+      fetchFn: mergedCookieFetch as unknown as typeof fetch,
+    });
+    expect(out204.status).toBe(204);
+
     await expect(
       uploadToWebhook({
         target: {

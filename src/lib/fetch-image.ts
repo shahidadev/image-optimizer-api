@@ -178,7 +178,7 @@ async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): 
   return records;
 }
 
-function pinnedNodeFetch(
+export function pinnedNodeFetch(
   url: URL,
   pinnedRecords: LookupRecord[],
   opts: { method: 'GET' | 'POST' | 'PUT'; headers?: Record<string, string>; body?: Buffer },
@@ -194,9 +194,16 @@ function pinnedNodeFetch(
       }
 
       const status = res.statusCode ?? 502;
-      const body = status >= 300 && status < 400 ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+      const isNullBody =
+        status === 204 || status === 205 || status === 304 || (status >= 300 && status < 400);
+      const body = isNullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
       if (body === null) res.resume();
-      resolve(new Response(body, { status, headers }));
+      try {
+        resolve(new Response(body, { status, headers }));
+      } catch (err) {
+        res.resume();
+        reject(err);
+      }
     };
 
     const reqHeaders: Record<string, string> = {
@@ -236,12 +243,6 @@ function pinnedNodeFetch(
       req.destroy(new TransportError(504, 'FETCH_TIMEOUT', 'Remote request timed out'));
     };
 
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-
-    signal.addEventListener('abort', onAbort, { once: true });
     req.on('error', (err) => {
       signal.removeEventListener('abort', onAbort);
       reject(err);
@@ -249,6 +250,13 @@ function pinnedNodeFetch(
     req.on('close', () => {
       signal.removeEventListener('abort', onAbort);
     });
+
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true });
 
     if (opts.body !== undefined) {
       req.end(opts.body);

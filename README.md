@@ -10,7 +10,7 @@ Production-ready TypeScript image optimization service and interactive web playg
 - **New Output Formats (`.ico` & `.jxl`):**
   - **`.ico`**: PNG-in-ICO packer that auto-fits oversized images into <= 256×256 frames, or encodes multi-resolution favicons via `options.icoSizes` (e.g. `[16, 32, 48]`).
   - **`.jxl`**: JPEG XL encoding powered by `@jsquash/jxl/encode.js` (WASM) with `quality`, `lossless`, `effort` (0–9), and `targetSizeKb` support.
-- **Custom Output Naming (`name`):** Set an optional `name` (sanitized automatically into `output.name` and `output.filename`) reused for local downloads, imgBB's `name` field, and webhook filenames/metadata.
+- **Custom Output Naming (`name`):** Set an optional `name` (case-preserving, sanitized automatically to max 80 chars into `output.name` and `output.filename`) reused for local downloads, imgBB's `name` field, and webhook filenames/metadata.
 - **Three Delivery Modes (`output`):**
   - `base64`: Returns base64 string (and optional `dataUri`) plus direct download & preview on `/`.
   - `imgbb`: Uploads processed images up to **32 MiB** (`IMGBB_MAX_BYTES = 33554432`) via `POST https://api.imgbb.com/1/upload`, returning convenience links (`url`, `displayUrl`, `viewerUrl`, `deleteUrl`) **plus the complete official imgBB JSON response verbatim in `output.imgbb`**.
@@ -18,7 +18,7 @@ Production-ready TypeScript image optimization service and interactive web playg
 - **Security Hardened:**
   - Private API endpoints (`/api/v1/process`) require `x-api-key` or `Authorization: Bearer`.
   - Homepage demo (`/`) never sees `API_KEYS` or server `IMGBB_API_KEY`; protected instead by an HMAC-signed SVG math puzzle, honeypot field, and per-IP rate limiting (`/api/demo/challenge` + `/api/demo/process`).
-  - Strict CORS allowlist (`CORS_ORIGINS`, wildcard `*` rejected) and SSRF DNS/IP validation (`allowRedirects: false` for webhook targets; binary image content-type check for `url` inputs).
+  - Strict CORS allowlist (`CORS_ORIGINS`, wildcard `*` rejected) and SSRF DNS/IP validation (`allowRedirects: false` for webhook targets; magic-byte image validation on `url` inputs so HTML viewer pages are rejected).
 
 ---
 

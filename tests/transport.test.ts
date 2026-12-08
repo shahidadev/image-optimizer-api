@@ -1,7 +1,9 @@
+import http from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchRemoteImage,
   isPublicIp,
+  pinnedNodeFetch,
   requestPublicUrl,
   TransportError,
 } from '../src/lib/fetch-image.js';
@@ -195,5 +197,41 @@ describe('fetchRemoteImage & requestPublicUrl', () => {
     expect(res.truncated).toBe(true);
     expect(res.buffer.length).toBe(12);
     expect(res.buffer.toString('utf8')).toBe('0123456789ab');
+  });
+
+  it('handles HTTP 204/205 null-body responses and pre-aborted signals in pinnedNodeFetch without crashing', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(204);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+
+    try {
+      const targetUrl = new URL(`http://127.0.0.1:${addr.port}/hook`);
+      const controller = new AbortController();
+      const res204 = await pinnedNodeFetch(
+        targetUrl,
+        [{ address: '127.0.0.1', family: 4 }],
+        { method: 'PUT', body: Buffer.from('payload') },
+        controller.signal,
+      );
+      expect(res204.status).toBe(204);
+      expect(await res204.text()).toBe('');
+
+      const preAborted = AbortSignal.abort();
+      await expect(
+        pinnedNodeFetch(
+          targetUrl,
+          [{ address: '127.0.0.1', family: 4 }],
+          { method: 'POST', body: Buffer.from('payload') },
+          preAborted,
+        ),
+      ).rejects.toMatchObject({ status: 504, code: 'FETCH_TIMEOUT' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

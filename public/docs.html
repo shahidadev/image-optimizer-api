@@ -44,7 +44,7 @@
         <li><strong>Production API Key:</strong> Configure comma-separated keys in <code>API_KEYS</code> on the server. Clients authenticate with <code>x-api-key: YOUR_API_KEY</code> or <code>Authorization: Bearer YOUR_API_KEY</code>. The homepage playground never receives or uses <code>API_KEYS</code> or server <code>IMGBB_API_KEY</code>.</li>
         <li><strong>Cross-Origin (CORS):</strong> Set explicit allowed browser origins in <code>CORS_ORIGINS</code> (for example <code>https://app.example.com,https://admin.example.com</code>). Wildcard <code>*</code> is rejected at startup.</li>
         <li><strong>Payloads &amp; Vercel 4.5 MB Limit:</strong> Default server limits are <code>MAX_IMAGE_BYTES=26214400</code> (25 MB), <code>DEMO_MAX_IMAGE_BYTES=10485760</code> (10 MB), and <code>MAX_INPUT_PIXELS=64000000</code>. On Vercel free/serverless deployments, HTTP request JSON bodies are capped at <strong>4.5 MB</strong>; pass a direct <code>http://</code> or <code>https://</code> image URL in <code>url</code> instead of <code>base64</code> for larger inputs.</li>
-        <li><strong>SSRF &amp; Redirect Protection:</strong> Remote input URLs (<code>url</code>) and custom <code>webhook.url</code> targets reject private, loopback, link-local, metadata, and carrier-grade NAT IPs. Input <code>url</code> validates every redirect hop and requires a binary image payload (HTML viewer pages are rejected). Custom <code>webhook.url</code> blocks redirects (<code>allowRedirects: false</code>).</li>
+        <li><strong>SSRF &amp; Redirect Protection:</strong> Remote input URLs (<code>url</code>) and custom <code>webhook.url</code> targets reject private, loopback, link-local, metadata, and carrier-grade NAT IPs. Input <code>url</code> validates every redirect hop and verifies image magic bytes (HTML viewer pages fail decoding with <code>400 UNSUPPORTED_FORMAT</code>). Custom <code>webhook.url</code> blocks all redirects (<code>allowRedirects: false</code>).</li>
       </ul>
     </section>
 
@@ -55,7 +55,7 @@
         <li><strong>Output Formats (<code>format</code>):</strong> <code>auto</code> (chooses smallest safe byte size among modern formats), <code>webp</code>, <code>avif</code>, <code>jpeg</code>, <code>png</code>, <code>gif</code>, <code>tiff</code>, <code>ico</code>, and <code>jxl</code>.</li>
         <li><strong>Optimized <code>.ico</code>:</strong> Encodes PNG frames inside a standard Windows ICO container, auto-fitting images larger than 256&times;256 while preserving aspect ratio. Set <code>options.icoSizes</code> (e.g. <code>[16, 32, 48, 64]</code>, up to 6 integers <code>1–256</code>) for crisp multi-resolution favicons (omit <code>resize</code> when <code>icoSizes</code> is set).</li>
         <li><strong>Optimized <code>.jxl</code>:</strong> Encodes JPEG XL via <code>@jsquash/jxl/encode.js</code> WASM with <code>quality</code>, <code>lossless</code>, <code>effort</code> (0–9), and <code>targetSizeKb</code> search support.</li>
-        <li><strong>Custom Output Name (<code>name</code>):</strong> Optional <code>name</code> (1–128 chars) is sanitized (lowercase, safe punctuation, max 64 base chars, default <code>processed</code>) and returned as <code>output.name</code> and <code>output.filename</code> (<code>&lt;name&gt;.&lt;ext&gt;</code>), forwarded to imgBB and custom webhooks.</li>
+        <li><strong>Custom Output Name (<code>name</code>):</strong> Optional <code>name</code> (1–128 chars) is sanitized (case-preserving <code>[A-Za-z0-9._-]</code>, max 80 base chars, default <code>processed</code>) and returned as <code>output.name</code> and <code>output.filename</code> (<code>&lt;name&gt;.&lt;ext&gt;</code>), forwarded to imgBB and custom webhooks.</li>
       </ul>
     </section>
 
@@ -106,7 +106,7 @@
       </table>
 
       <h3>Error Codes</h3>
-      <p><code>400</code> validation/SSRF/invalid or forbidden header/unsupported format &middot; <code>401</code> invalid API key &middot; <code>403/429</code> demo verification or rate limit &middot; <code>413</code> payload exceeds limit &middot; <code>422</code> corrupt image or upstream client rejection &middot; <code>502</code> upstream fetch, imgBB (<code>IMGBB_UPLOAD_FAILED</code>), or webhook error (<code>WEBHOOK_REDIRECT_BLOCKED</code> / <code>WEBHOOK_UPSTREAM_ERROR</code>) &middot; <code>503</code> <code>API_KEYS</code> or <code>IMGBB_API_KEY</code> missing.</p>
+      <p><code>400</code> validation/SSRF/invalid or forbidden header/unsupported format &middot; <code>401</code> invalid API key &middot; <code>403/429</code> demo verification or rate limit &middot; <code>413</code> payload exceeds limit &middot; <code>422</code> corrupt image or upstream client rejection &middot; <code>502</code> upstream fetch, imgBB (<code>IMGBB_UPLOAD_FAILED</code>), or webhook error (<code>WEBHOOK_REDIRECT_BLOCKED</code> / <code>WEBHOOK_UPSTREAM_ERROR</code>) &middot; <code>503</code> <code>API_KEYS</code> or <code>IMGBB_API_KEY</code> missing &middot; <code>504</code> <code>FETCH_TIMEOUT</code>.</p>
     </section>
 
     <section class="card">

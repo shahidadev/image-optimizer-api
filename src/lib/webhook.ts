@@ -37,11 +37,11 @@ function buildValidatedHeaders(
   defaultContentType: string,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  let existingCookieKey: string | null = null;
+  const cookieParts: string[] = [];
 
   if (target.headers) {
     for (const [rawKey, rawVal] of Object.entries(target.headers)) {
-      if (!/^[A-Za-z0-9-]+$/.test(rawKey) || /[\r\n\0]/.test(rawVal)) {
+      if (!/^[A-Za-z0-9-]+$/.test(rawKey) || /[^\t\x20-\x7e]/.test(rawVal)) {
         throw new TransportError(400, 'INVALID_HEADER', `Invalid header name or value: ${rawKey}`);
       }
       const lower = rawKey.toLowerCase();
@@ -55,20 +55,25 @@ function buildValidatedHeaders(
           'Content-Type cannot be overridden for multipart uploads',
         );
       }
-      if (lower === 'cookie') existingCookieKey = rawKey;
+      if (lower === 'cookie') {
+        if (rawVal.trim()) cookieParts.push(rawVal.trim());
+        continue;
+      }
       out[rawKey] = rawVal;
     }
   }
 
   if (target.cookie !== undefined) {
-    if (/[\r\n\0]/.test(target.cookie)) {
+    if (/[^\t\x20-\x7e]/.test(target.cookie)) {
       throw new TransportError(400, 'INVALID_HEADER', 'Invalid control characters in cookie');
     }
-    if (existingCookieKey) {
-      out[existingCookieKey] = `${out[existingCookieKey]}; ${target.cookie}`;
-    } else {
-      out['Cookie'] = target.cookie;
+    if (target.cookie.trim()) {
+      cookieParts.push(target.cookie.trim());
     }
+  }
+
+  if (cookieParts.length > 0) {
+    out['Cookie'] = cookieParts.join('; ');
   }
 
   const hasContentType = Object.keys(out).some((k) => k.toLowerCase() === 'content-type');

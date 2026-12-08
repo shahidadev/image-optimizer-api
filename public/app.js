@@ -89,9 +89,9 @@
     try {
       const res = await fetch('/api/demo/challenge', { cache: 'no-store' });
       const data = await res.json();
-      if (!res.ok) throw new Error('Failed to load challenge');
+      if (!res.ok || !data?.svgDataUri) throw new Error('Failed to load challenge');
       challengeToken = data.token;
-      challengeImg.src = `data:image/svg+xml;utf8,${encodeURIComponent(data.svg)}`;
+      challengeImg.src = data.svgDataUri;
       challengeAnswer.value = '';
     } catch {
       showError('Could not load human verification puzzle. Click New Puzzle to retry.');
@@ -495,11 +495,15 @@
   });
 
   async function copyText(text, btn, defaultLabel) {
-    await navigator.clipboard.writeText(text);
-    btn.textContent = 'Copied!';
-    setTimeout(() => {
-      btn.textContent = defaultLabel;
-    }, 1500);
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'Copied!';
+      setTimeout(() => {
+        btn.textContent = defaultLabel;
+      }, 1500);
+    } catch {
+      showError('Clipboard write failed. Please copy the text manually.');
+    }
   }
 
   copyBase64Btn.addEventListener('click', () => {

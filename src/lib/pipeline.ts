@@ -103,7 +103,8 @@ export function sanitizeImageName(
   const safe = stem
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/^[._-]+|[._-]+$/g, '')
-    .slice(0, 80);
+    .slice(0, 80)
+    .replace(/[._-]+$/g, '');
   const baseName = safe || 'processed';
   return { baseName, filename: `${baseName}.${format}` };
 }
@@ -665,6 +666,7 @@ export async function processImageBuffer(
   const allowSizeGuard =
     mode === 'auto' &&
     !hasResize &&
+    !opts.icoSizes?.length &&
     opts.targetSizeKb === undefined &&
     opts.lossless !== true &&
     (opts.quality === undefined || opts.quality < 95);

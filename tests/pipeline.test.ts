@@ -212,6 +212,10 @@ describe('processImageBuffer', () => {
       baseName: 'processed',
       filename: 'processed.ico',
     });
+    expect(sanitizeImageName(`${'a'.repeat(79)}.ext-suffix`, 'webp')).toEqual({
+      baseName: 'a'.repeat(79),
+      filename: `${'a'.repeat(79)}.webp`,
+    });
   });
 
   it('encodes optimized single-frame and multi-size .ico preserving alpha and 256px ICO bounds', async () => {
@@ -273,5 +277,21 @@ describe('processImageBuffer', () => {
     );
     expect(jxlTargeted.targetSizeReached).toBe(true);
     expect(jxlTargeted.buffer.length).toBeLessThanOrEqual(4 * 1024);
+  });
+
+  it('does not trigger size-guard passthrough when encoding .ico input with requested icoSizes in auto mode', async () => {
+    const tinyPng = await makeGradientPng(16, 16, true);
+    const tinyIco = await processImageBuffer(tinyPng, { format: 'ico', mode: 'manual' }, 10_000_000);
+
+    const expandedIco = await processImageBuffer(
+      tinyIco.buffer,
+      { format: 'ico', mode: 'auto', options: { icoSizes: [16, 48, 256] } },
+      10_000_000,
+    );
+
+    expect(expandedIco.sizeGuardTriggered).toBe(false);
+    expect(expandedIco.width).toBe(256);
+    expect(expandedIco.height).toBe(256);
+    expect(decodeIco(expandedIco.buffer).map((frame) => frame.width)).toEqual([16, 48, 256]);
   });
 });

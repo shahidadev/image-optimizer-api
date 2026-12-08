@@ -6,13 +6,13 @@ This document provides the full engineering reference for **Image Studio**, cove
 
 ## 1. Architecture Overview
 
-- **HTTP App (`src/app.ts`)**: Built on Hono (`@hono/node-server` for standalone Node, `api/index.ts` for Vercel serverless).
-- **Environment & Security (`src/lib/env.ts`, `src/lib/auth.ts`, `src/lib/challenge.ts`)**:
-  - Timing-safe API key comparison for `/api/v1/process`.
+- **HTTP App (`src/app.ts`)**: Built on Hono (`src/server.ts` for standalone Node, `src/index.ts` for Vercel serverless).
+- **Environment & Security (`src/lib/env.ts`, `src/lib/auth.ts`)**:
+  - Timing-safe API key comparison and `HumanChallengeService` live in `src/lib/auth.ts`.
   - Strict CORS origin allowlist (`CORS_ORIGINS`, rejects wildcard `*`).
   - Stateless HMAC-SHA256 SVG arithmetic challenge + honeypot + per-IP fixed-window rate limiter (10 attempts / 60s) + replay cache for `/api/demo/process`.
 - **SSRF-Safe HTTP Transport (`src/lib/fetch-image.ts`)**:
-  - Validates protocols (`http:` / `https:` only), resolves hostnames with custom `lookupFn` support, blocks private/loopback/link-local/CGNAT/metadata IPs on initial request and redirect hops (`requestPublicUrl`), and rejects non-image HTML responses when fetching input `url`.
+  - Validates protocols (`http:` / `https:` only), resolves hostnames with custom `lookupFn` support, blocks private/loopback/link-local/CGNAT/metadata IPs on initial request and redirect hops (`requestPublicUrl`), and rejects non-image HTML payloads via magic-byte format inspection.
 - **Decode & Pipeline (`src/lib/decode.ts`, `src/lib/pipeline.ts`)**:
   - Decodes SVG, GIF, WebP, TIFF, PNG, JPEG, AVIF, HEIF via `sharp`, BMP via `bmp-js`, ICO via `decode-ico`, and JPEG XL (`.jxl`) via `@jsquash/jxl/decode.js`.
   - Optimizes, resizes, flattens alpha, searches quality for `targetSizeKb`, sanitizes output `name`, and encodes to `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`, `ico`, or `jxl`.
@@ -31,13 +31,13 @@ This document provides the full engineering reference for **Image Studio**, cove
 | `/` | `GET` | Public | — | Interactive Demo Playground UI |
 | `/docs` | `GET` | Public | — | Interactive HTML API Reference |
 | `/health` | `GET` | Public | — | JSON service status and limits |
-| `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, svg, expiresAt }` (`Cache-Control: no-store`) |
+| `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, expiresAt, svgDataUri }` (`Cache-Control: no-store`) |
 | `/api/demo/process` | `POST` | Challenge + Honeypot | `DEMO_MAX_IMAGE_BYTES` (10 MB default) | Demo processing endpoint with rate limits |
 | `/api/v1/process` | `POST` | `x-api-key` or `Authorization: Bearer` | `MAX_IMAGE_BYTES` (25 MB default) | Authenticated production processing API |
 
 ### Input Rules (`base64` vs Direct `url`)
 - Requests must provide **exactly one** of `base64` or `url` (`400 VALIDATION_ERROR` otherwise).
-- `url` must point directly to a binary image (`http://` or `https://`). HTML landing/viewer pages fail content-type validation (`422 INVALID_IMAGE` or `400 UNSUPPORTED_FORMAT`).
+- `url` must point directly to a binary image (`http://` or `https://`). HTML landing/viewer pages fail magic-byte image decoding (`400 UNSUPPORTED_FORMAT`).
 - On Vercel serverless deployments, request JSON bodies cannot exceed **4.5 MB**; send a direct image `url` when handling larger upstream images.
 
 ---
@@ -50,7 +50,7 @@ This document provides the full engineering reference for **Image Studio**, cove
 | --- | --- | --- | --- |
 | `base64` | `string` | Conditional (XOR `url`) | Raw base64 or `data:image/...;base64,...` URI. |
 | `url` | `string` | Conditional (XOR `base64`) | Direct `http(s)` binary image URL (max 2048 chars). |
-| `name` | `string` | Optional (`"processed"`) | 1–128 chars; sanitized to lowercase base name (`max 64` chars) + extension in `output.name` & `output.filename`. |
+| `name` | `string` | Optional (`"processed"`) | 1–128 chars; sanitized (case-preserving, max `80` chars) + extension in `output.name` & `output.filename`. |
 | `output` | `string` | Default `"base64"` | One of `"base64"`, `"imgbb"`, `"webhook"`. |
 | `includeDataUri` | `boolean` | Default `false` | When `output: "base64"`, adds `output.dataUri`. |
 | `format` | `string` | Default `"auto"` | `"auto"`, `"webp"`, `"avif"`, `"jxl"`, `"ico"`, `"jpeg"`, `"png"`, `"gif"`, `"tiff"`. |
@@ -104,11 +104,11 @@ This document provides the full engineering reference for **Image Studio**, cove
 ## 5. Output Naming (`name` -> `output.name` & `output.filename`)
 
 Passing `"name": "My Hero Banner!!"` produces:
-- `output.name`: `"my-hero-banner"`
-- `output.filename`: `"my-hero-banner.webp"` (extension matches resolved output format)
+- `output.name`: `"My-Hero-Banner"`
+- `output.filename`: `"My-Hero-Banner.webp"` (extension matches resolved output format)
 
 Behavior:
-- Strips directory components (`/` and `\`), dots leading filenames, and unsafe punctuation; normalizes spaces/symbols to hyphens; truncates base name to 64 characters; falls back to `"processed"` if nothing valid remains.
+- Strips directory components (`/` and `\`), known file extensions, leading/trailing `[._-]+`, and unsafe punctuation; normalizes unsafe runs to hyphens; truncates base name to 80 characters and trims any trailing separator; falls back to `"processed"` if nothing valid remains.
 - Used as the default `download` filename on `/`, passed as `name` to imgBB (`form.append('name', ...)`), and forwarded as filename/metadata to `webhook` targets.
 
 ---
@@ -146,7 +146,7 @@ Uploads the compressed/converted image via `POST https://api.imgbb.com/1/upload`
       "status": 200
     }
   },
-  "applied": { "mode": "auto", "pipeline": ["auto-orient", "strip-metadata", "webp"], "sizeGuardTriggered": false, "params": {} }
+  "applied": { "mode": "auto", "pipeline": ["decode", "autoOrient", "encode:webp"], "sizeGuardTriggered": false, "params": {} }
 }
 ```
 
@@ -186,7 +186,7 @@ The following hop-by-hop and host headers are rejected with `400 FORBIDDEN_HEADE
 `host`, `content-length`, `transfer-encoding`, `connection`, `upgrade`, `keep-alive`, `proxy-connection`.
 
 ### Webhook Response Object (`output.webhook`)
-On HTTP `2xx`/`3xx-not-redirect` (`res.ok`):
+On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLOCKED`):
 ```json
 {
   "type": "webhook",
