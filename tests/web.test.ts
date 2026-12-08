@@ -1,51 +1,112 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const publicDir = join(process.cwd(), 'public');
+const rootDir = process.cwd();
+const publicDir = join(rootDir, 'public');
 
-describe('public static pages & zero secret leakage', () => {
-  it('never leaks API keys or calls /api/v1/process from homepage app.js', () => {
+function readText(relPath: string): string {
+  return readFileSync(join(rootDir, relPath), 'utf8');
+}
+
+describe('public static pages, root docs & zero secret leakage', () => {
+  it('never leaks API keys, imgBB keys, or calls /api/v1/process from homepage app.js', () => {
     const indexHtml = readFileSync(join(publicDir, 'index.html'), 'utf8');
     const appJs = readFileSync(join(publicDir, 'app.js'), 'utf8');
     const docsHtml = readFileSync(join(publicDir, 'docs.html'), 'utf8');
     const stylesCss = readFileSync(join(publicDir, 'styles.css'), 'utf8');
+    const readmeMd = readText('README.md');
+    const docMd = readText('DOC.md');
 
     expect(stylesCss.length).toBeGreaterThan(100);
     expect(appJs).toContain('/api/demo/challenge');
     expect(appJs).toContain('/api/demo/process');
     expect(appJs).not.toContain('/api/v1/process');
-    expect(appJs).not.toMatch(/x-api-key|API_KEYS|CHALLENGE_SECRET/i);
-    expect(indexHtml).not.toMatch(/API_KEYS|CHALLENGE_SECRET|dev-secret-key/i);
+    expect(appJs).not.toMatch(/x-api-key|API_KEYS|CHALLENGE_SECRET|IMGBB_API_KEY/i);
+    expect(indexHtml).not.toMatch(/API_KEYS|CHALLENGE_SECRET|IMGBB_API_KEY|dev-secret-key/i);
     expect(docsHtml).not.toMatch(/dev-secret-key|CHALLENGE_SECRET/i);
+
+    const envPath = join(rootDir, '.env');
+    if (existsSync(envPath)) {
+      const envContent = readFileSync(envPath, 'utf8');
+      const match = envContent.match(/^IMGBB_API_KEY=(.+)$/m);
+      const liveKey = match?.[1]?.trim();
+      if (liveKey && liveKey.length >= 12) {
+        for (const content of [indexHtml, appJs, docsHtml, stylesCss, readmeMd, docMd]) {
+          expect(content).not.toContain(liveKey);
+        }
+      }
+    }
+
+    for (const content of [indexHtml, appJs, docsHtml, stylesCss, readmeMd, docMd]) {
+      expect(content).not.toMatch(/tmpfiles/i);
+      expect(content).not.toMatch(/expireSeconds/i);
+    }
   });
 
-  it('includes all required interactive controls and human gate fields on index.html', () => {
+  it('includes all required interactive controls, accessibility tokens, and zero empty <img> tags', () => {
     const indexHtml = readFileSync(join(publicDir, 'index.html'), 'utf8');
+    const appJs = readFileSync(join(publicDir, 'app.js'), 'utf8');
+    const stylesCss = readFileSync(join(publicDir, 'styles.css'), 'utf8');
 
-    for (const fmt of ['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff']) {
+    for (const fmt of ['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff', 'ico', 'jxl']) {
       expect(indexHtml).toContain(`value="${fmt}"`);
     }
     expect(indexHtml).toContain('scalePercent');
     expect(indexHtml).toContain('targetSizeKb');
-    expect(indexHtml).toContain('tmpfiles');
+    expect(indexHtml).toContain('icoSizes');
+    expect(indexHtml).toContain('imageName');
+    expect(indexHtml).toContain('value="imgbb"');
+    expect(indexHtml).toContain('value="webhook"');
+    expect(indexHtml).toContain('webhookUrl');
+    expect(indexHtml).toContain('webhookHeaders');
+    expect(indexHtml).toContain('webhookCookie');
     expect(indexHtml).toContain('honeypot');
     expect(indexHtml).toContain('challengeAnswer');
     expect(indexHtml).toContain('/docs');
+
+    const imgTags = indexHtml.match(/<img\b[^>]*>/gi) ?? [];
+    expect(imgTags.length).toBeGreaterThan(0);
+    for (const tag of imgTags) {
+      expect(tag).toMatch(/\bsrc=["'][^"']+["']/i);
+    }
+
+    expect(stylesCss).toContain('--accent-strong: #0369a1');
+    expect(stylesCss).toContain('--muted: #b0c0d4');
+
+    expect(appJs).toContain('icoSizes');
+    expect(appJs).toContain('imageName');
+    expect(appJs).toContain('imgbb');
+    expect(appJs).toContain('webhook');
+    expect(appJs).toContain('payloadFormat');
   });
 
-  it('documents authentication, CORS, limits, parameters, and code snippets on docs.html', () => {
+  it('documents authentication, CORS, limits, parameters, imgBB, webhook, .ico, .jxl, and snippets across docs', () => {
     const docsHtml = readFileSync(join(publicDir, 'docs.html'), 'utf8');
+    const readmeMd = readText('README.md');
+    const docMd = readText('DOC.md');
 
-    expect(docsHtml).toContain('/api/v1/process');
+    for (const doc of [docsHtml, readmeMd, docMd]) {
+      expect(doc).toContain('/api/v1/process');
+      expect(doc).toContain('imgbb');
+      expect(doc).toContain('webhook');
+      expect(doc).toContain('payloadFormat');
+      expect(doc).toContain('headers');
+      expect(doc).toContain('cookie');
+      expect(doc).toContain('ico');
+      expect(doc).toContain('icoSizes');
+      expect(doc).toContain('jxl');
+      expect(doc).toContain('name');
+      expect(doc).toContain('IMGBB_API_KEY');
+      expect(doc).toContain('scalePercent');
+      expect(doc).toContain('targetSizeKb');
+      expect(doc).toContain('curl');
+    }
+
     expect(docsHtml).toContain('x-api-key');
     expect(docsHtml).toContain('Authorization: Bearer');
     expect(docsHtml).toContain('CORS_ORIGINS');
     expect(docsHtml).toContain('4.5 MB');
-    expect(docsHtml).toContain('tmpfiles.org');
-    expect(docsHtml).toContain('scalePercent');
-    expect(docsHtml).toContain('targetSizeKb');
-    expect(docsHtml).toContain('curl');
     expect(docsHtml).toContain('fetch(');
     expect(docsHtml).toContain('requests.post');
   });

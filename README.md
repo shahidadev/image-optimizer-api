@@ -1,131 +1,138 @@
-# Image Converter, Resizer & Compressor API
+# Image Studio — Image Compressor, Resizer & Delivery API
 
-A fast, self-contained **image compression, resizing, and format conversion API** built with TypeScript, Hono, and `sharp` (`libvips`), plus lightweight WASM/JS decoders for `.jxl`, `.bmp`, and `.ico`. Includes a human-gated manual playground at `/` and built-in API docs at `/docs`, with **zero database** and **zero external CAPTCHA/auth dependencies**.
-
-Designed to deploy directly on **Vercel Free Tier** today and scale up to any paid Node.js / Docker server via environment variables alone.
+Production-ready TypeScript image optimization service and interactive web playground built with **Hono**, **Sharp**, and **@jsquash/jxl** (WASM). Supports input decoding across **JPEG, PNG, WebP, AVIF, GIF, TIFF, SVG, HEIF/HEIC, BMP, ICO, and JXL**, output encoding to **WebP, AVIF, JPEG, PNG, GIF, TIFF, ICO, and JXL**, custom output file naming, **imgBB CDN uploads** returning the full official imgBB JSON payload, and **custom authenticated webhook uploads** with user-defined headers and cookies.
 
 ---
 
-## Key Features
+## Features
 
-- **Dual Input & Dual Output:**
-  - **Input:** Raw/Data-URI `base64` **or** any public `http(s)` image `url` (automatically normalizes `https://tmpfiles.org/{id}/{name}` share links to `/dl/` direct downloads).
-  - **Output:** Inline `base64` JSON **or** automatic upload to `tmpfiles.org` (`output: "tmpfiles"`) to bypass Vercel's 4.5 MB request/response payload cap.
-- **Wide Format Support:**
-  - **Decode (Input):** `jpeg`/`jpg`, `png`, `webp`, `avif`, `gif`, `tiff`, `svg`, `heif`/`heic` (where supported by `libvips`), `.bmp`, `.ico` (selects highest-resolution layer), and `.jxl` (JPEG XL).
-  - **Encode (Output):** `auto`, `jpeg`, `png`, `webp`, `avif`, `gif` (single-frame), `tiff`.
-- **Single-Pass Optimized Pipeline:**
-  - Runs in optimal order: **Validate -> Magic-Byte Decode -> EXIF Auto-Orient -> Resize -> Alpha Flatten (JPEG only) -> Single Final Encode -> Metadata Control -> No-Bloat Guard**.
-  - Never double-compresses into an intermediate format.
-- **Auto-Optimize Mode (Default) & Full Manual Control:**
-  - `mode: "auto"` inspects `hasAlpha`, dimensions, orientation, metadata, and byte size, applies format-tuned compression (`mozjpeg`, `libimagequant` PNG palette quantization, WebP `alphaQuality`, AVIF balanced effort), and enforces a privacy/orientation-safe **No-Bloat Guard**.
-  - Supports target file-size binary search (`targetSizeKb`), percentage resizing (`scalePercent` 1–400%), and pixel resizing (`width`, `height`, `fit`, `withoutEnlargement`).
-- **Built-in Security (Zero DB):**
-  - Constant-time SHA-256 API key auth on `/api/v1/process` with optional exact-origin `CORS_ORIGINS` allowlist.
-  - SSRF-hardened URL fetcher (DNS validation, private/loopback/metadata IP blocking, TCP IP pinning, manual redirect checks, streaming byte cap).
-  - Stateless HMAC-signed SVG challenge + honeypot + warm-instance replay & burst limiting on `/` (`/api/demo/*`), with zero API keys ever exposed to client assets.
+- **Smart Auto & Manual Modes:** Automatically picks a compact output format/quality (`format: "auto"`) with a built-in size guard, or gives granular control over `resize` (`scalePercent`, `width`, `height`, `fit`, `withoutEnlargement`), `quality`, `targetSizeKb`, `effort`, `lossless`, `mozjpeg`, `palette`, `tiffCompression`, `icoSizes`, and metadata stripping.
+- **New Output Formats (`.ico` & `.jxl`):**
+  - **`.ico`**: PNG-in-ICO packer that auto-fits oversized images into <= 256×256 frames, or encodes multi-resolution favicons via `options.icoSizes` (e.g. `[16, 32, 48]`).
+  - **`.jxl`**: JPEG XL encoding powered by `@jsquash/jxl/encode.js` (WASM) with `quality`, `lossless`, `effort` (0–9), and `targetSizeKb` support.
+- **Custom Output Naming (`name`):** Set an optional `name` (sanitized automatically into `output.name` and `output.filename`) reused for local downloads, imgBB's `name` field, and webhook filenames/metadata.
+- **Three Delivery Modes (`output`):**
+  - `base64`: Returns base64 string (and optional `dataUri`) plus direct download & preview on `/`.
+  - `imgbb`: Uploads processed images up to **32 MiB** (`IMGBB_MAX_BYTES = 33554432`) via `POST https://api.imgbb.com/1/upload`, returning convenience links (`url`, `displayUrl`, `viewerUrl`, `deleteUrl`) **plus the complete official imgBB JSON response verbatim in `output.imgbb`**.
+  - `webhook`: Uploads the processed image directly to any custom `http(s)://` endpoint via `multipart`, raw `binary`, or `json` payload formats with custom HTTP `headers` and `cookie` support.
+- **Security Hardened:**
+  - Private API endpoints (`/api/v1/process`) require `x-api-key` or `Authorization: Bearer`.
+  - Homepage demo (`/`) never sees `API_KEYS` or server `IMGBB_API_KEY`; protected instead by an HMAC-signed SVG math puzzle, honeypot field, and per-IP rate limiting (`/api/demo/challenge` + `/api/demo/process`).
+  - Strict CORS allowlist (`CORS_ORIGINS`, wildcard `*` rejected) and SSRF DNS/IP validation (`allowRedirects: false` for webhook targets; binary image content-type check for `url` inputs).
 
 ---
 
-## Architecture & Project Structure
-
-```text
-image-conv-comp/
-├── public/
-│   ├── index.html          # Human-gated manual playground (/)
-│   ├── docs.html           # Web API reference (/docs)
-│   ├── app.js              # Playground client logic (/api/demo/* only)
-│   └── styles.css          # Shared dark-mode styles
-├── src/
-│   ├── index.ts            # Vercel serverless entry (exports Hono app)
-│   ├── server.ts           # Standalone Node.js server (@hono/node-server + static files)
-│   ├── app.ts              # Hono routes, CORS, streaming JSON size cap, error handler
-│   ├── schemas.ts          # Zod request schemas & cross-field rules
-│   ├── types/
-│   │   └── declarations.d.ts
-│   └── lib/
-│       ├── env.ts          # Typed environment loader & production guards
-│       ├── auth.ts         # API key auth, CORS allowlist, HMAC SVG human challenge
-│       ├── fetch-image.ts  # tmpfiles /dl/ rewriter & SSRF-hardened HTTP fetcher
-│       ├── tmpfiles.ts     # tmpfiles.org multipart upload client
-│       ├── decode.ts       # Magic-byte sniffer, JXL SizeHeader bomb guard, BMP/ICO/JXL/sharp decode
-│       └── pipeline.ts     # Single-pass resize, alpha handling, auto/manual encode, targetSizeKb
-├── tests/                  # Vitest test suite (env, auth, transport, decode, pipeline, api, web)
-├── docs/                   # Design spec & implementation plan
-├── .env.example
-├── package.json
-├── tsconfig.json
-└── vercel.json
-```
-
----
-
-## Quick Start (Local Development)
-
-### Prerequisites
-- **Node.js >= 20.9.0** (required by `sharp@0.35.x`)
-
-### Setup & Run
+## Quick Start
 
 ```bash
-# 1. Install dependencies
 npm install
-
-# 2. Create local env file
 cp .env.example .env
-
-# 3. Start development server with hot reload (http://localhost:3000)
+# Edit .env and configure API_KEYS, CHALLENGE_SECRET, and IMGBB_API_KEY
 npm run dev
 ```
 
+Visit:
+- Playground UI: `http://localhost:3000/`
+- Interactive HTML Docs: `http://localhost:3000/docs`
+- Detailed Markdown Guide: [DOC.md](DOC.md)
+
 ### Scripts
 
-| Command | Description |
-| :--- | :--- |
-| `npm run dev` | Run standalone Node server with `tsx watch src/server.ts` |
-| `npm run build` | Compile TypeScript (`src/` -> `dist/`) |
-| `npm start` | Run compiled production server (`node dist/server.js`) |
-| `npm run typecheck` | Run strict TypeScript type check (`tsc --noEmit`) |
-| `npm test` | Run Vitest test suite (`tests/*.test.ts`) |
+```bash
+npm run dev        # Start TypeScript watcher (src/server.ts)
+npm run typecheck  # Run tsc --noEmit
+npm run build      # Compile TypeScript to dist/
+npm start          # Run production Node server (node dist/server.js)
+npm test           # Run full Vitest suite (vitest run)
+```
 
 ---
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` locally or configure these in Vercel / your hosting dashboard:
+See [.env.example](.env.example) for the complete template:
 
-| Variable | Required | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `API_KEYS` | **Yes in prod** | — | Comma-separated secret keys accepted by `POST /api/v1/process` via `x-api-key` or `Authorization: Bearer`. |
-| `CHALLENGE_SECRET` | **Yes in prod** | Random (dev only) | 16+ char (recommended 32+) secret used to HMAC-sign `/` human verification puzzles. |
-| `CORS_ORIGINS` | No | `""` (disabled) | Comma-separated exact browser origins allowed for `/api/v1/*` (e.g. `https://app.example.com`). Wildcard `*` is rejected. |
-| `MAX_IMAGE_BYTES` | No | `26214400` (25 MB) | Max input image bytes for `/api/v1/process` (URL fetch or non-Vercel base64). |
-| `DEMO_MAX_IMAGE_BYTES` | No | `10485760` (10 MB) | Max input image bytes for public `/` demo (`/api/demo/process`). |
-| `MAX_INPUT_PIXELS` | No | `64000000` (64 MP) | Decompression-bomb pixel cap applied to input decoding and upscaled resize targets. |
-| `TMPFILES_DEFAULT_EXPIRE` | No | `3600` (1 hour) | Default retention seconds for `output: "tmpfiles"`, clamped to `60..172800` (48 hours). |
-| `PORT` | No | `3000` | HTTP port for standalone `src/server.ts` (ignored on Vercel). |
-
----
-
-## Deployment
-
-### Vercel Free Tier (Hobby)
-1. Push the repository to GitHub/GitLab/Bitbucket and import it into Vercel (or deploy with `vercel`).
-2. Set `NODE_ENV=production`, `API_KEYS`, and `CHALLENGE_SECRET` in Vercel Environment Variables.
-3. [`vercel.json`](file:///c:/MyFolder/VScode/antigravity-chats/image-conv-comp/vercel.json) routes `/api/*` and `/health` to `src/index.ts`, serves `public/` with `cleanUrls: true` (`/` and `/docs`), sets `maxDuration: 60`, and includes `node_modules/{sharp,@img,@jsquash}/**` for native `libvips` Linux `x64` binaries and `@jsquash/jxl` `.wasm` assets.
-4. **Vercel 4.5 MB Payload Limit:** Vercel's HTTP gateway caps serverless request and response bodies at **4.5 MB** (~3.2 MB raw image when `base64`-encoded). For larger images on Vercel:
-   - Pass `"url": "https://tmpfiles.org/..."` (or another public image URL) on input.
-   - Set `"output": "tmpfiles"` on output.
-
-### Paid Node.js / VPS / Docker Server
-No code changes required:
-1. Build and start with `npm run build && NODE_ENV=production npm start`.
-2. Raise `MAX_IMAGE_BYTES` and `MAX_INPUT_PIXELS` in `.env` as your server RAM allows.
-3. Large `base64` JSON payloads work directly up to `MAX_IMAGE_BYTES` without Vercel's 4.5 MB gateway cap.
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `NODE_ENV` | Recommended | `development` | Set `production` in deployed environments. |
+| `PORT` | No | `3000` | HTTP server port for `src/server.ts`. |
+| `API_KEYS` | Yes (prod) | — | Comma-separated secret API keys for `POST /api/v1/process`. |
+| `CORS_ORIGINS` | No | `[]` | Comma-separated allowed browser origins (no `*`). |
+| `CHALLENGE_SECRET` | Yes (prod) | Random in dev | HMAC secret (`>= 16` chars in prod) for demo puzzles. |
+| `MAX_IMAGE_BYTES` | No | `26214400` (25 MB) | Max input bytes for `/api/v1/process`. |
+| `DEMO_MAX_IMAGE_BYTES` | No | `10485760` (10 MB) | Max input bytes for `/api/demo/process`. |
+| `MAX_INPUT_PIXELS` | No | `64000000` (64 MP) | Decompression-bomb input pixel guard. |
+| `IMGBB_API_KEY` | For `imgbb` | — | Default server imgBB key (never exposed to browser clients). |
+| `IMGBB_DEFAULT_EXPIRATION` | No | — | Default imgBB auto-delete seconds (`60`–`15552000`). |
 
 ---
 
-## Documentation
+## API Usage Snippets
 
-- **Full Technical & API Reference:** See [DOC.md](file:///c:/MyFolder/VScode/antigravity-chats/image-conv-comp/DOC.md) or visit `/docs` on a running instance.
-- **Design Spec & Implementation Plan:** [2026-12-08-image-conv-comp-design.md](file:///c:/MyFolder/VScode/antigravity-chats/image-conv-comp/docs/superpowers/specs/2026-12-08-image-conv-comp-design.md) and [2026-12-08-image-conv-comp.md](file:///c:/MyFolder/VScode/antigravity-chats/image-conv-comp/docs/superpowers/plans/2026-12-08-image-conv-comp.md).
+### 1. Convert to JPEG XL (`.jxl`) & Upload to imgBB
+
+```bash
+curl -X POST https://your-host.vercel.app/api/v1/process \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_API_KEY" \
+  -d '{
+    "url": "https://example.com/sample.png",
+    "name": "hero-jxl",
+    "format": "jxl",
+    "output": "imgbb",
+    "imgbb": { "expiration": 3600 },
+    "options": { "quality": 82, "effort": 6 }
+  }'
+```
+
+### 2. Create Multi-Size `.ico` & Push to Authenticated Endpoint (`webhook`)
+
+```bash
+curl -X POST https://your-host.vercel.app/api/v1/process \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{
+    "base64": "iVBORw0KGgoAAAANSUhEUg...",
+    "name": "brand-icon",
+    "format": "ico",
+    "options": { "icoSizes": [16, 32, 48] },
+    "output": "webhook",
+    "webhook": {
+      "url": "https://api.example.com/uploads/icons",
+      "method": "POST",
+      "payloadFormat": "multipart",
+      "fileFieldName": "file",
+      "headers": { "Authorization": "Bearer TARGET_TOKEN" },
+      "cookie": "session=xyz; csrf=123",
+      "extraFields": { "category": "branding" }
+    }
+  }'
+```
+
+### 3. Resize & Compress in Code (`targetSizeKb` + `scalePercent`)
+
+```ts
+const response = await fetch('https://your-host.vercel.app/api/v1/process', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'x-api-key': process.env.API_KEY!,
+  },
+  body: JSON.stringify({
+    url: 'https://example.com/large-photo.png',
+    name: 'thumbnail',
+    format: 'webp',
+    mode: 'manual',
+    resize: { scalePercent: 50 },
+    options: { targetSizeKb: 100 },
+  }),
+});
+const data = await response.json();
+```
+
+---
+
+## Platform Notes & Architecture
+
+- **Vercel 4.5 MB JSON Limit:** Serverless request payloads exceeding 4.5 MB fail at the Vercel platform layer; pass a direct binary image `http(s)` URL in `url` when processing large source files.
+- **Full Documentation:** See [DOC.md](DOC.md) for complete schemas, `webhook` `payloadFormat` payloads (`multipart`, `binary`, `json`), forbidden headers, imgBB response shape, security architecture, and error code mappings.

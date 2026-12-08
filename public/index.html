@@ -20,16 +20,17 @@
   <main class="container">
     <div class="page-intro">
       <h1>Image Compressor &amp; Converter</h1>
-      <p>Optimize, resize, and convert images in one pass via manual demo or automated API.</p>
+      <p>Optimize, resize, rename, and convert images to WebP, AVIF, JPEG, PNG, GIF, TIFF, ICO, or JXL via the interactive demo or automated API.</p>
     </div>
+
     <div class="grid-2">
       <section class="card">
         <h2>Process Image (Human Demo)</h2>
-        <p class="muted">Supports JPEG, PNG, WebP, AVIF, GIF, TIFF, SVG, HEIF, BMP, ICO &amp; JXL inputs. Public demo is protected by human verification; production projects use <code>/api/v1/process</code>.</p>
+        <p class="muted">Supports JPEG, PNG, WebP, AVIF, GIF, TIFF, SVG, HEIF, BMP, ICO &amp; JXL inputs. Public demo is gated by human verification; production integrations call <code>/api/v1/process</code>.</p>
 
         <div class="tabs">
           <button type="button" class="tab-btn active" data-input-tab="file">Upload File</button>
-          <button type="button" class="tab-btn" data-input-tab="url">Image / tmpfiles URL</button>
+          <button type="button" class="tab-btn" data-input-tab="url">Direct Image URL</button>
         </div>
 
         <div id="fileInputPane">
@@ -39,14 +40,15 @@
             <div class="muted" id="fileMeta"></div>
           </div>
           <div id="vercelPayloadWarn" class="notice warn hidden">
-            File approaches Vercel's 4.5 MB JSON limit when sent as base64. For larger files on Vercel free tier, upload via a URL or <code>tmpfiles.org</code> link instead.
+            File approaches Vercel's 4.5 MB JSON limit when sent as base64. For larger upstream images, provide a direct <code>https://</code> image URL instead.
           </div>
         </div>
 
         <div id="urlInputPane" class="hidden">
           <label class="field">
-            <span class="lbl">Image URL or tmpfiles.org link</span>
-            <input type="url" id="imageUrl" placeholder="https://tmpfiles.org/123456/image.png" />
+            <span class="lbl">Direct Image URL (http:// or https://)</span>
+            <input type="url" id="imageUrl" placeholder="https://example.com/photo.png" />
+            <span class="muted">Accepts direct binary image URLs only (HTML landing/viewer pages are rejected).</span>
           </label>
         </div>
 
@@ -65,6 +67,8 @@
                 <option value="auto" selected>auto (smart size-first)</option>
                 <option value="webp">webp</option>
                 <option value="avif">avif</option>
+                <option value="jxl">jxl (JPEG XL)</option>
+                <option value="ico">ico (favicon)</option>
                 <option value="jpeg">jpeg</option>
                 <option value="png">png</option>
                 <option value="gif">gif</option>
@@ -73,192 +77,243 @@
             </label>
           </div>
 
+          <div id="icoOptionsBox" class="subpanel hidden">
+            <div class="subpanel-title">ICO Multi-Size Options</div>
+            <label class="field">
+              <span class="lbl">ICO Sizes (comma-separated, optional)</span>
+              <input type="text" id="icoSizes" placeholder="16,32,48" />
+              <span class="muted">Up to 6 square sizes (1-256 px). Leave Resize empty when setting custom ICO sizes; single-frame ICO auto-fits within 256x256.</span>
+            </label>
+          </div>
+
           <div class="row-2">
+            <label class="field">
+              <span class="lbl">Output Name (optional)</span>
+              <input type="text" id="imageName" maxlength="128" placeholder="e.g. hero-banner" />
+            </label>
             <label class="field">
               <span class="lbl">Output Delivery</span>
               <select id="outputType">
-                <option value="base64" selected>base64</option>
-                <option value="tmpfiles">tmpfiles.org URL</option>
+                <option value="base64" selected>base64 (direct download / preview)</option>
+                <option value="imgbb">imgBB CDN Upload (official JSON)</option>
+                <option value="webhook">Custom Endpoint Upload (Webhook)</option>
               </select>
-            </label>
-            <label class="field hidden" id="expireField">
-              <span class="lbl">tmpfiles Expiry (seconds)</span>
-              <input type="number" id="expireSeconds" min="60" max="172800" value="3600" />
             </label>
           </div>
 
-          <div class="section-box">
+          <div id="base64Panel" class="checks">
+            <label><input type="checkbox" id="includeDataUri" /> Include Data URI in base64 response</label>
+          </div>
+
+          <div id="imgbbPanel" class="subpanel hidden">
+            <div class="subpanel-title">imgBB Upload Settings</div>
+            <p class="muted" style="margin-top:0;">Uploads processed images (up to 32 MiB) to imgBB and returns convenience links plus the full official imgBB JSON payload.</p>
             <div class="row-2">
               <label class="field">
-                <span class="lbl">Resize Mode</span>
-                <select id="resizeMode">
-                  <option value="none" selected>Original Size</option>
-                  <option value="percent">By Percentage (%)</option>
-                  <option value="pixels">By Pixels (W / H)</option>
+                <span class="lbl">imgBB API Key (optional override)</span>
+                <input type="password" id="imgbbApiKey" maxlength="256" autocomplete="off" placeholder="Blank uses server-configured key" />
+              </label>
+              <label class="field">
+                <span class="lbl">Expiration (seconds, optional)</span>
+                <input type="number" id="imgbbExpiration" min="60" max="15552000" placeholder="60 - 15552000 (blank = permanent)" />
+              </label>
+            </div>
+          </div>
+
+          <div id="webhookPanel" class="subpanel hidden">
+            <div class="subpanel-title">Custom Authenticated Endpoint Upload</div>
+            <p class="muted" style="margin-top:0;">Sends the processed image directly from the server to your target endpoint with custom headers or cookies (SSRF-protected, redirects blocked).</p>
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Target Endpoint URL (required)</span>
+                <input type="url" id="webhookUrl" placeholder="https://api.example.com/upload" />
+              </label>
+              <label class="field">
+                <span class="lbl">HTTP Method</span>
+                <select id="webhookMethod">
+                  <option value="POST" selected>POST</option>
+                  <option value="PUT">PUT</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Payload Format</span>
+                <select id="webhookPayloadFormat">
+                  <option value="multipart" selected>multipart (multipart/form-data)</option>
+                  <option value="binary">binary (raw bytes + X-Image-Filename)</option>
+                  <option value="json">json (metadata + base64)</option>
+                </select>
+              </label>
+              <label class="field" id="webhookFileFieldWrap">
+                <span class="lbl">Multipart File Field Name</span>
+                <input type="text" id="webhookFileFieldName" maxlength="64" value="file" placeholder="file" />
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Cookie Header (optional)</span>
+                <input type="text" id="webhookCookie" maxlength="4096" placeholder="session=abc; csrf=xyz" />
+              </label>
+              <label class="field">
+                <span class="lbl">Timeout (ms)</span>
+                <input type="number" id="webhookTimeoutMs" min="1000" max="30000" value="15000" />
+              </label>
+            </div>
+            <label class="field">
+              <span class="lbl">Custom Headers JSON (optional)</span>
+              <textarea id="webhookHeaders" rows="2" placeholder='{"Authorization": "Bearer your-token", "X-Api-Version": "2"}'></textarea>
+            </label>
+            <label class="field" id="webhookExtraFieldsWrap" style="margin-bottom:0;">
+              <span class="lbl">Extra Form/JSON Fields (optional JSON object)</span>
+              <textarea id="webhookExtraFields" rows="2" placeholder='{"folder": "avatars", "source": "image-studio"}'></textarea>
+            </label>
+          </div>
+
+          <div id="manualSection" class="section-box hidden">
+            <h3>Resize</h3>
+            <div class="row-3">
+              <label class="field">
+                <span class="lbl">Scale %</span>
+                <input type="number" id="scalePercent" min="1" max="400" placeholder="e.g. 50" />
+              </label>
+              <label class="field">
+                <span class="lbl">Width (px)</span>
+                <input type="number" id="width" min="1" max="16384" placeholder="auto" />
+              </label>
+              <label class="field">
+                <span class="lbl">Height (px)</span>
+                <input type="number" id="height" min="1" max="16384" placeholder="auto" />
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Fit Mode</span>
+                <select id="fit">
+                  <option value="inside" selected>inside</option>
+                  <option value="cover">cover</option>
+                  <option value="contain">contain</option>
+                  <option value="fill">fill</option>
+                  <option value="outside">outside</option>
+                </select>
+              </label>
+              <div class="checks" style="margin-top: 1.65rem;">
+                <label><input type="checkbox" id="withoutEnlargement" checked /> Prevent Upscale</label>
+              </div>
+            </div>
+
+            <h3>Format &amp; Encoder Options</h3>
+            <div class="row-3">
+              <label class="field">
+                <span class="lbl">Quality (1-100)</span>
+                <input type="number" id="quality" min="1" max="100" placeholder="auto" />
+              </label>
+              <label class="field">
+                <span class="lbl">Target Size (KB)</span>
+                <input type="number" id="targetSizeKb" min="1" max="100000" step="1" placeholder="optional" />
+              </label>
+              <label class="field">
+                <span class="lbl">Effort (0-9)</span>
+                <input type="number" id="effort" min="0" max="9" placeholder="auto (4)" />
+              </label>
+            </div>
+
+            <div class="row-3">
+              <label class="field">
+                <span class="lbl">Chroma (JPEG)</span>
+                <select id="chromaSubsampling">
+                  <option value="">auto</option>
+                  <option value="4:2:0">4:2:0 (smaller)</option>
+                  <option value="4:4:4">4:4:4 (crisper text)</option>
                 </select>
               </label>
               <label class="field">
-                <span class="lbl">Target Size Limit (KB, optional)</span>
-                <input type="number" id="targetSizeKb" min="1" max="100000" placeholder="e.g. 150" />
+                <span class="lbl">PNG Level (0-9)</span>
+                <input type="number" id="compressionLevel" min="0" max="9" placeholder="9" />
               </label>
-            </div>
-
-            <div id="resizePercentPane" class="hidden">
               <label class="field">
-                <span class="lbl">Scale Percentage (1–400%)</span>
-                <input type="number" id="scalePercent" min="1" max="400" value="50" />
+                <span class="lbl">TIFF Compression</span>
+                <select id="tiffCompression">
+                  <option value="">auto</option>
+                  <option value="lzw">lzw</option>
+                  <option value="deflate">deflate</option>
+                  <option value="jpeg">jpeg</option>
+                  <option value="webp">webp</option>
+                </select>
               </label>
             </div>
 
-            <div id="resizePixelPane" class="hidden">
-              <div class="row-3">
-                <label class="field">
-                  <span class="lbl">Width (px)</span>
-                  <input type="number" id="width" min="1" max="16384" placeholder="auto" />
-                </label>
-                <label class="field">
-                  <span class="lbl">Height (px)</span>
-                  <input type="number" id="height" min="1" max="16384" placeholder="auto" />
-                </label>
-                <label class="field">
-                  <span class="lbl">Fit</span>
-                  <select id="fit">
-                    <option value="inside" selected>inside</option>
-                    <option value="cover">cover</option>
-                    <option value="contain">contain</option>
-                    <option value="fill">fill</option>
-                    <option value="outside">outside</option>
-                  </select>
-                </label>
-              </div>
-              <div class="checks">
-                <label><input type="checkbox" id="withoutEnlargement" checked /> Do not upscale smaller images</label>
-              </div>
+            <div class="row-2">
+              <label class="field">
+                <span class="lbl">Background (alpha flatten)</span>
+                <input type="text" id="background" value="#ffffff" placeholder="#ffffff" />
+              </label>
             </div>
-          </div>
 
-          <div class="section-box">
             <div class="checks">
-              <label><input type="checkbox" id="stripMetadata" checked /> Strip EXIF/metadata</label>
-              <label><input type="checkbox" id="autoOrient" checked /> Auto-orient EXIF</label>
-              <label><input type="checkbox" id="showAdvanced" /> Format encoder controls</label>
-            </div>
-
-            <div id="advancedPane" class="hidden">
-              <div class="row-3">
-                <label class="field">
-                  <span class="lbl">Quality (1–100)</span>
-                  <input type="number" id="quality" min="1" max="100" placeholder="auto" />
-                </label>
-                <label class="field">
-                  <span class="lbl">Effort (0–9)</span>
-                  <input type="number" id="effort" min="0" max="9" placeholder="auto" />
-                </label>
-                <label class="field">
-                  <span class="lbl">JPEG Flatten Bg</span>
-                  <input type="text" id="background" value="#ffffff" />
-                </label>
-              </div>
-
-              <div class="row-3">
-                <label class="field">
-                  <span class="lbl">Chroma</span>
-                  <select id="chromaSubsampling">
-                    <option value="">auto</option>
-                    <option value="4:2:0">4:2:0</option>
-                    <option value="4:4:4">4:4:4</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="lbl">WebP Alpha Q (0–100)</span>
-                  <input type="number" id="alphaQuality" min="0" max="100" placeholder="90" />
-                </label>
-                <label class="field">
-                  <span class="lbl">WebP Preset</span>
-                  <select id="webpPreset">
-                    <option value="">default</option>
-                    <option value="photo">photo</option>
-                    <option value="picture">picture</option>
-                    <option value="drawing">drawing</option>
-                    <option value="icon">icon</option>
-                    <option value="text">text</option>
-                  </select>
-                </label>
-              </div>
-
-              <div class="row-3">
-                <label class="field">
-                  <span class="lbl">PNG Level (0–9)</span>
-                  <input type="number" id="compressionLevel" min="0" max="9" placeholder="9" />
-                </label>
-                <label class="field">
-                  <span class="lbl">Colours (2–256)</span>
-                  <input type="number" id="colours" min="2" max="256" placeholder="256" />
-                </label>
-                <label class="field">
-                  <span class="lbl">TIFF Compression</span>
-                  <select id="tiffCompression">
-                    <option value="">auto</option>
-                    <option value="lzw">lzw</option>
-                    <option value="webp">webp</option>
-                    <option value="jpeg">jpeg</option>
-                    <option value="deflate">deflate</option>
-                  </select>
-                </label>
-              </div>
-
-              <div class="checks">
-                <label><input type="checkbox" id="lossless" /> Lossless</label>
-                <label><input type="checkbox" id="nearLossless" /> Near-lossless (WebP)</label>
-                <label><input type="checkbox" id="mozjpeg" checked /> MozJPEG</label>
-                <label><input type="checkbox" id="progressive" checked /> Progressive JPEG</label>
-                <label><input type="checkbox" id="palette" checked /> PNG Palette</label>
-                <label><input type="checkbox" id="smartSubsample" checked /> WebP Smart Subsample</label>
-              </div>
+              <label><input type="checkbox" id="lossless" /> Lossless</label>
+              <label><input type="checkbox" id="nearLossless" /> Near-lossless</label>
+              <label><input type="checkbox" id="mozjpeg" checked /> MozJPEG</label>
+              <label><input type="checkbox" id="progressive" checked /> Progressive</label>
+              <label><input type="checkbox" id="palette" /> Palette Quantize</label>
+              <label><input type="checkbox" id="stripMetadata" checked /> Strip Metadata</label>
+              <label><input type="checkbox" id="autoOrient" checked /> Auto Orient</label>
             </div>
           </div>
 
           <div class="section-box">
+            <div class="hp-field" aria-hidden="true">
+              <label>Leave empty <input type="text" id="honeypot" name="website" tabindex="-1" autocomplete="off" /></label>
+            </div>
+
             <div class="challenge-box">
               <img id="challengeImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='56' viewBox='0 0 180 56'%3E%3Crect width='180' height='56' rx='8' fill='%230f172a'/%3E%3Ctext x='22' y='34' font-family='monospace' font-size='14' fill='%23cbd5e1'%3ELoading puzzle...%3C/text%3E%3C/svg%3E" alt="Human verification puzzle" />
-              <input type="text" id="challengeAnswer" inputmode="numeric" placeholder="Answer" required />
-              <button type="button" class="btn" id="refreshChallenge">New Puzzle</button>
+              <label class="field" style="margin:0;">
+                <span class="lbl">Solve Puzzle</span>
+                <input type="text" id="challengeAnswer" placeholder="e.g. 12" autocomplete="off" required />
+              </label>
+              <button type="button" class="btn" id="refreshChallenge" title="Load a new verification puzzle">New Puzzle</button>
             </div>
-            <input type="text" id="honeypot" name="honeypot" class="hp-field" tabindex="-1" autocomplete="off" />
+
+            <div id="errorBanner" class="notice err hidden"></div>
             <button type="submit" class="btn btn-primary" id="submitBtn">Process Image</button>
           </div>
         </form>
       </section>
 
       <section class="card">
-        <h2>Result &amp; Comparison</h2>
-        <div id="statusBox" class="notice hidden"></div>
+        <h2>Result &amp; Savings</h2>
+        <div id="resultEmpty" class="muted">
+          Upload an image or paste a direct URL on the left, solve the verification puzzle, and click <strong>Process Image</strong>.
+        </div>
 
-        <div class="stats-grid">
-          <div class="stat-card">
-            <div class="title">Input</div>
-            <div class="val" id="inputStats">—</div>
+        <div id="resultReady" class="hidden">
+          <div class="stats-grid" id="statsGrid"></div>
+
+          <div class="preview-box" id="previewBox">
+            <span class="muted" id="previewPlaceholder">Processed image preview appears here</span>
           </div>
-          <div class="stat-card">
-            <div class="title">Output</div>
-            <div class="val" id="outputStats">—</div>
+
+          <div class="actions" id="resultActions">
+            <button type="button" class="btn hidden" id="downloadBtn">Download Image</button>
+            <button type="button" class="btn hidden" id="copyBase64Btn">Copy Base64</button>
+            <button type="button" class="btn hidden" id="copyDataUriBtn">Copy Data URI</button>
+            <a class="btn hidden" id="openImgbbDirectBtn" target="_blank" rel="noopener noreferrer">Open Direct URL</a>
+            <a class="btn hidden" id="openImgbbDisplayBtn" target="_blank" rel="noopener noreferrer">Open Display URL</a>
+            <a class="btn hidden" id="openImgbbViewerBtn" target="_blank" rel="noopener noreferrer">Open imgBB Viewer</a>
+            <button type="button" class="btn hidden" id="copyImgbbUrlBtn">Copy Direct URL</button>
+            <button type="button" class="btn hidden" id="copyImgbbDeleteBtn">Copy Delete URL</button>
           </div>
-        </div>
 
-        <div class="preview-box" id="previewBox">
-          <span class="muted" id="previewPlaceholder">Processed image preview appears here</span>
-        </div>
+          <div id="responseJsonPanel" class="json-panel hidden">
+            <div class="json-panel-head">
+              <span id="responseJsonTitle">Upstream JSON Response</span>
+              <button type="button" class="btn" id="copyJsonBtn">Copy JSON</button>
+            </div>
+            <pre id="responseJsonPre"></pre>
+          </div>
 
-        <div class="actions" id="resultActions">
-          <button type="button" class="btn hidden" id="downloadBtn">Download Image</button>
-          <button type="button" class="btn hidden" id="copyBase64Btn">Copy Base64</button>
-          <button type="button" class="btn hidden" id="copyDataUriBtn">Copy Data URI</button>
-          <a class="btn hidden" id="openTmpUrlBtn" target="_blank" rel="noopener noreferrer">Open tmpfiles Link</a>
-          <button type="button" class="btn hidden" id="copyTmpDirectBtn">Copy Direct URL</button>
-        </div>
-
-        <div class="section-box hidden" id="pipelineMetaBox">
-          <div class="muted" id="pipelineMetaText"></div>
+          <div class="section-box muted" id="appliedSummary"></div>
         </div>
       </section>
     </div>

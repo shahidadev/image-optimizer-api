@@ -1,328 +1,319 @@
-# API & Technical Documentation (`DOC.md`)
+# Image Studio — Complete Technical Documentation
 
-Complete reference for endpoints, authentication, security guarantees, compression/conversion options, pipeline behavior, error codes, and client integrations.
-
----
-
-## 1. Endpoints Overview
-
-| Method & Path | Auth / Gate | Max Image Limit | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET /` | Public | — | Manual browser playground UI (uses `/api/demo/*`, never embeds API keys). |
-| `GET /docs` | Public | — | Built-in HTML API documentation page. |
-| `GET /health` | Public | — | Health check and active byte/pixel limits. |
-| `POST /api/v1/process` | `API_KEYS` header | `MAX_IMAGE_BYTES` (default 25 MB) | Main programmatic image processing endpoint. |
-| `GET /api/demo/challenge` | Public (`no-store`) | — | Generates a stateless HMAC-signed SVG arithmetic puzzle (`90s` TTL). |
-| `POST /api/demo/process` | Valid human challenge | `DEMO_MAX_IMAGE_BYTES` (default 10 MB) | Public demo endpoint backing `/`. |
+This document provides the full engineering reference for **Image Studio**, covering architecture, security controls, image formats (including `.ico` and `.jxl`), custom file naming, **imgBB** integration, authenticated **webhook** uploads, schemas, and troubleshooting.
 
 ---
 
-## 2. Authentication & Cross-Origin Security
+## 1. Architecture Overview
 
-### API Authentication (`/api/v1/process`)
-Provide any configured key from `API_KEYS` (checked with SHA-256 + `crypto.timingSafeEqual`) using either header:
-
-```http
-x-api-key: YOUR_API_KEY
-```
-or:
-```http
-Authorization: Bearer YOUR_API_KEY
-```
-
-- Missing or mismatched keys return `401 UNAUTHORIZED`.
-- If `API_KEYS` is empty, `/api/v1/process` returns `503 SERVICE_UNAVAILABLE`.
-
-### Cross-Origin Calls (`CORS_ORIGINS`)
-- Cross-origin browser access is **disabled by default** (`CORS_ORIGINS=""`).
-- To allow specific trusted internal web apps, set `CORS_ORIGINS` to a comma-separated list of exact origins (e.g. `https://app.example.com,https://admin.example.com`).
-- Wildcard `*` is explicitly rejected at startup.
-- Only exact matching `Origin` headers receive `Access-Control-Allow-Origin` and `Vary: Origin` (covering `OPTIONS` preflight and `POST` responses).
-- **Security Note:** Never embed a secret `API_KEYS` token in untrusted or public frontend JavaScript—call `/api/v1/process` from your backend or proxy requests through an authenticated server route.
-
-### Homepage Human Gate (`/`)
-The manual playground on `/` **never** receives `API_KEYS` and calls `/api/demo/challenge` + `/api/demo/process`. Every demo submission requires:
-1. Valid HMAC-SHA256 challenge `token` within its 90-second TTL.
-2. Exact puzzle `answer`.
-3. Empty hidden `honeypot` field.
-4. Non-replayed `challengeId` and <= 10 requests/minute per IP on the warm container instance.
+- **HTTP App (`src/app.ts`)**: Built on Hono (`@hono/node-server` for standalone Node, `api/index.ts` for Vercel serverless).
+- **Environment & Security (`src/lib/env.ts`, `src/lib/auth.ts`, `src/lib/challenge.ts`)**:
+  - Timing-safe API key comparison for `/api/v1/process`.
+  - Strict CORS origin allowlist (`CORS_ORIGINS`, rejects wildcard `*`).
+  - Stateless HMAC-SHA256 SVG arithmetic challenge + honeypot + per-IP fixed-window rate limiter (10 attempts / 60s) + replay cache for `/api/demo/process`.
+- **SSRF-Safe HTTP Transport (`src/lib/fetch-image.ts`)**:
+  - Validates protocols (`http:` / `https:` only), resolves hostnames with custom `lookupFn` support, blocks private/loopback/link-local/CGNAT/metadata IPs on initial request and redirect hops (`requestPublicUrl`), and rejects non-image HTML responses when fetching input `url`.
+- **Decode & Pipeline (`src/lib/decode.ts`, `src/lib/pipeline.ts`)**:
+  - Decodes SVG, GIF, WebP, TIFF, PNG, JPEG, AVIF, HEIF via `sharp`, BMP via `bmp-js`, ICO via `decode-ico`, and JPEG XL (`.jxl`) via `@jsquash/jxl/decode.js`.
+  - Optimizes, resizes, flattens alpha, searches quality for `targetSizeKb`, sanitizes output `name`, and encodes to `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`, `ico`, or `jxl`.
+- **Upload Integrations (`src/lib/imgbb.ts`, `src/lib/webhook.ts`)**:
+  - `uploadToImgbb`: Uploads processed images up to **32 MiB** (`33,554,432` bytes) to `https://api.imgbb.com/1/upload` and returns imgBB's complete official JSON response.
+  - `uploadToWebhook`: Dispatches processed images to caller-defined endpoints with `multipart`, `binary`, or `json` payloads, custom `headers`, and `cookie`.
+- **Static Playground & Docs (`public/index.html`, `public/app.js`, `public/docs.html`, `public/styles.css`)**:
+  - Exposes all image options, custom `name`, `.ico`/`icoSizes`, `.jxl`, `imgbb`, and `webhook` on `/`, calling `/api/demo/challenge` and `/api/demo/process` without ever touching private keys.
 
 ---
 
-## 3. Input & Output Transport (and Vercel 4.5 MB Bypass)
+## 2. Endpoints & Authentication
 
-Vercel Serverless Functions enforce a **4.5 MB** cap on HTTP request and response bodies. Because `base64` expands binary size by ~33%, raw images above ~3.2 MB exceed 4.5 MB when sent as inline JSON.
+| Endpoint | Method | Auth | Max Body | Description |
+| --- | --- | --- | --- | --- |
+| `/` | `GET` | Public | — | Interactive Demo Playground UI |
+| `/docs` | `GET` | Public | — | Interactive HTML API Reference |
+| `/health` | `GET` | Public | — | JSON service status and limits |
+| `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, svg, expiresAt }` (`Cache-Control: no-store`) |
+| `/api/demo/process` | `POST` | Challenge + Honeypot | `DEMO_MAX_IMAGE_BYTES` (10 MB default) | Demo processing endpoint with rate limits |
+| `/api/v1/process` | `POST` | `x-api-key` or `Authorization: Bearer` | `MAX_IMAGE_BYTES` (25 MB default) | Authenticated production processing API |
 
-### Input Modes (Mutually Exclusive)
-Provide **exactly one** of:
-- `base64` (`string`): Raw base64 or Data URI (`data:image/...;base64,...`, `data:application/octet-stream;base64,...`, `data:;base64,...`). Format is always verified from magic bytes inside the decoded buffer, never trusted from the MIME prefix.
-- `url` (`string`, max 2048 chars): Public `http://` or `https://` image URL.
-  - Share URLs matching `https://tmpfiles.org/<id>/<filename>` (or `http://www.tmpfiles.org/...`) are automatically normalized to `https://tmpfiles.org/dl/<id>/<filename>`.
-
-### SSRF & Stream Protections on `url`
-- Rejects non-HTTP(S) schemes and embedded `user:pass@` credentials.
-- Resolves DNS and rejects loopback (`127.0.0.0/8`, `::1`), RFC1918 private (`10/8`, `172.16/12`, `192.168/16`), link-local / cloud metadata (`169.254.0.0/16`, `fe80::/10`), CGNAT (`100.64.0.0/10`), ULA (`fc00::/7`), multicast/reserved, and IPv4-mapped/NAT64 IPv6 (`::ffff:127.0.0.1`, `64:ff9b::/96`).
-- Pins TCP connections to the validated IP(s) to block DNS-rebinding TOCTOU.
-- Re-validates every HTTP `3xx` redirect target (`maxRedirects = 3`), enforces a `10s` timeout, and aborts streaming reads immediately if bytes exceed `maxBytes`.
-
-### Output Modes
-- `output: "base64"` *(default)*: Returns `"base64"` in JSON (with `"mimeType"`). Set `"includeDataUri": true` only if you also need `"dataUri": "data:<mime>;base64,..."` (disabled by default to avoid doubling JSON size).
-- `output: "tmpfiles"`: Uploads the processed image via `multipart/form-data` to `https://tmpfiles.org/api/v1/upload` (max 100 MB on tmpfiles.org) and returns `{ url, directUrl, expiresInSeconds }`. Retention `expireSeconds` defaults to `TMPFILES_DEFAULT_EXPIRE` (`3600`) and clamps to `60..172800` (48 hours). Note that `tmpfiles.org` files are publicly reachable by URL until expiry.
+### Input Rules (`base64` vs Direct `url`)
+- Requests must provide **exactly one** of `base64` or `url` (`400 VALIDATION_ERROR` otherwise).
+- `url` must point directly to a binary image (`http://` or `https://`). HTML landing/viewer pages fail content-type validation (`422 INVALID_IMAGE` or `400 UNSUPPORTED_FORMAT`).
+- On Vercel serverless deployments, request JSON bodies cannot exceed **4.5 MB**; send a direct image `url` when handling larger upstream images.
 
 ---
 
-## 4. Processing Pipeline & Optimization Behavior
+## 3. Request Schema (`POST /api/v1/process`)
 
-### Single-Pass Execution Order
-1. **Input Acquire & Stream Cap:** Both `Content-Length` and chunked request bodies are capped at `Math.ceil(maxBytes * 1.45) + 65536` bytes.
-2. **Magic-Byte Decode & Bomb Guard:**
-   - Native `sharp` (`jpeg`, `png`, `webp`, `avif`, `gif`, `tiff`, `svg`, `heif`) checked against `MAX_INPUT_PIXELS`.
-   - `.bmp`: validates dimensions and palette header before `bmp-js` decode; maps 24-bit/non-alpha BMPs as opaque RGB and 15/32-bit BMPs as RGBA (`ABGR -> RGBA`).
-   - `.ico`: parses layers via `decode-ico` and picks the highest-resolution layer (`width * height`, tie-break `bpp`), preserving transparency.
-   - `.jxl`: parses ISO 18181-1 `SizeHeader` from codestream or `jxlc`/`jxlp` boxes upfront against `MAX_INPUT_PIXELS` before decoding via `@jsquash/jxl/decode.js` WASM.
-3. **EXIF Auto-Orient:** `.rotate()` applies EXIF orientation upfront so portrait photos get upright width/height before resizing.
-4. **Resize (Optional):** Applies either `scalePercent` (`1..400`) or pixel dimensions (`width`, `height`, `fit`, `withoutEnlargement`). Upscaled target dimensions are also checked against `MAX_INPUT_PIXELS`.
-5. **Alpha / Transparency Handling:** Preserved natively for `png`, `webp`, `avif`, `gif`, and `tiff`; flattened onto `options.background` (default `#ffffff`) when outputting `jpeg`.
-6. **Single Final Encode + Compression:** Encodes once into the target format.
+### Top-Level Fields
 
-### `mode: "auto"` (Default) vs `mode: "manual"`
-- **`mode: "auto"`:** Applies tuned per-format defaults as a base and merges any explicit `options` you pass on top:
-  - `jpeg`: `mozjpeg: true`, `progressive: true`, `chromaSubsampling: "4:2:0"`, `quality: 82` (`78` if input `> 4 MP`).
-  - `png`: Runs both `palette: true` (`libimagequant`, `quality: 88`, `compressionLevel: 9`, `effort: 7`) and lossless `palette: false` (`compressionLevel: 9`), picking whichever produces fewer bytes (skipped if `palette` or `lossless: true` was explicitly set).
-  - `webp`: `quality: 82`, `alphaQuality: 90`, `smartSubsample: true`, `effort: 4`.
-  - `avif`: `quality: 58`, `effort: 4`, `chromaSubsampling: "4:2:0"`.
-  - `gif`: `effort: 7`, `colours: 256`, `dither: 1.0`.
-  - `tiff`: `compression: hasAlpha ? "lzw" : "webp"`, `quality: 82`.
-- **`format: "auto"` Size-First Rule:** In `mode: "auto"`, `format: "auto"` targets `webp` first. If no resize/`targetSizeKb`/`lossless`/`quality >= 95` was requested and `webp` outputs more bytes than an already-compact encodable input (e.g. an optimized `avif` or tiny `png`), it falls back to keeping/re-encoding the smaller input format.
-- **No-Bloat Guard & Privacy/Orientation Precedence:** Raw `inputBuffer` passthrough triggers in `auto` mode only when output bytes `>=` input bytes **and** no EXIF rotation (`orientation > 1` with `autoOrient: true`) or sensitive EXIF/XMP/IPTC metadata (`stripMetadata: true`) needed removal.
-- **`mode: "manual"`:** Disables auto-defaults and No-Bloat passthrough; `format: "auto"` preserves an encodable input format (or `webp` for `.bmp`/`.ico`/`.jxl`/`.svg`).
-- **`targetSizeKb` Binary Search:** When `options.targetSizeKb` is set (for `jpeg`, `webp`, `avif`, or `png` with `palette: true`), tests quality bounds (`25` and `95`) and binary-searches up to 5 steps to find the highest quality fitting `<= targetSizeKb * 1024`. Reports `applied.targetSizeReached: true | false`.
+| Field | Type | Required / Default | Notes |
+| --- | --- | --- | --- |
+| `base64` | `string` | Conditional (XOR `url`) | Raw base64 or `data:image/...;base64,...` URI. |
+| `url` | `string` | Conditional (XOR `base64`) | Direct `http(s)` binary image URL (max 2048 chars). |
+| `name` | `string` | Optional (`"processed"`) | 1–128 chars; sanitized to lowercase base name (`max 64` chars) + extension in `output.name` & `output.filename`. |
+| `output` | `string` | Default `"base64"` | One of `"base64"`, `"imgbb"`, `"webhook"`. |
+| `includeDataUri` | `boolean` | Default `false` | When `output: "base64"`, adds `output.dataUri`. |
+| `format` | `string` | Default `"auto"` | `"auto"`, `"webp"`, `"avif"`, `"jxl"`, `"ico"`, `"jpeg"`, `"png"`, `"gif"`, `"tiff"`. |
+| `mode` | `string` | Default `"auto"` | `"auto"` (smart optimization) or `"manual"` (explicit options). |
+| `resize` | `object` | Optional | Resize configuration (cannot be combined with `options.icoSizes`). |
+| `options` | `object` | Optional | Encoder & format-specific settings. |
+| `imgbb` | `object` | Optional (only when `output: "imgbb"`) | `{ apiKey?, expiration? }`. |
+| `webhook` | `object` | Required when `output: "webhook"` | Custom endpoint upload configuration. |
+
+### `resize` Object
+
+- `scalePercent` (`1`–`400`): Proportional percentage scale; cannot be combined with explicit `width` or `height` if conflicting, or scales relative to source dimensions.
+- `width` / `height` (`1`–`16384`): Explicit pixel target.
+- `fit`: `"inside"` (default), `"cover"`, `"contain"`, `"fill"`, `"outside"`.
+- `withoutEnlargement` (`boolean`, default `true`): Prevents upscaling unless explicitly `false`.
+
+### `options` Object
+
+| Option | Type / Range | Applicable Formats & Behavior |
+| --- | --- | --- |
+| `quality` | int `1–100` | Lossy quality for JPEG, WebP, AVIF, JXL, and palette formats. |
+| `targetSizeKb` | number `> 0` (`<= 100000`) | Iteratively tunes quality (`25–95`) to meet KB budget (reported in `applied.targetSizeReached`). |
+| `icoSizes` | `number[]` (1–6 ints, `1–256`) | Encodes multi-frame PNG-in-ICO favicon cleanly (valid only with `format: "ico"` and without `resize`). |
+| `lossless` | boolean | Enables lossless compression (WebP, AVIF, PNG, JXL). |
+| `nearLossless` | boolean | WebP near-lossless quantization mode. |
+| `effort` | int `0–9` | Encoder CPU effort (PNG, WebP, AVIF, GIF, JXL; defaults to `4` or JXL-tuned value). |
+| `mozjpeg` / `progressive` | boolean | JPEG optimization & progressive scan (`default true`). |
+| `chromaSubsampling` | `"4:2:0"` \| `"4:4:4"` | JPEG chroma subsampling mode. |
+| `palette` / `colours` / `dither` | bool / `2–256` / `0–1` | PNG quantization and GIF palette tuning. |
+| `compressionLevel` | int `0–9` | PNG zlib compression level. |
+| `alphaQuality` / `smartSubsample` / `webpPreset` | `0–100` / bool / enum | WebP alpha plane quality, subsampling, and tuning preset (`default|photo|picture|drawing|icon|text`). |
+| `tiffCompression` | `"lzw"` \| `"deflate"` \| `"jpeg"` \| `"webp"` | TIFF output codec. |
+| `stripMetadata` / `autoOrient` | boolean | Strip EXIF/IPTC/XMP (`default true`), apply EXIF orientation (`default true`). |
+| `background` | string | Hex / `rgb()` / `rgba()` / named color used when flattening alpha for opaque formats (`default "#ffffff"`). |
 
 ---
 
-## 5. Complete Request & Response Reference
+## 4. `.ico` & `.jxl` Format Details
 
-### Request Body (`POST /api/v1/process`)
+### Windows Icon (`.ico`)
+- Outputs a standard binary ICO container embedding lossless PNG frames (`image/x-icon`).
+- If `options.icoSizes` is **omitted**, the processed image is automatically scaled with `fit: "inside"` and `withoutEnlargement: true` if width or height exceeds `256` px, producing a single-frame `.ico`.
+- If `options.icoSizes` is **provided** (e.g. `[16, 32, 48, 64]`), each unique size renders a centered `N×N` transparent-padded PNG icon frame inside the multi-image `.ico` directory. Specifying `icoSizes` together with `resize` or non-`ico` `format` returns `400 VALIDATION_ERROR`.
 
-All object schemas are `.strict()` — unknown keys return `400 VALIDATION_ERROR`.
+### JPEG XL (`.jxl`)
+- Encoded natively in JavaScript/Node using `@jsquash/jxl/encode.js` WebAssembly (`image/jxl`), working identically across standalone Node and serverless bundles.
+- Supports `options.quality`, `options.lossless`, `options.effort` (0–9), `options.targetSizeKb`, and `auto` size comparisons.
 
-```json
-{
-  "base64": "string (optional, XOR with url)",
-  "url": "string (optional, XOR with base64)",
-  "output": "base64 | tmpfiles (default: base64)",
-  "expireSeconds": 3600,
-  "includeDataUri": false,
-  "format": "auto | jpeg | png | webp | avif | gif | tiff (default: auto)",
-  "mode": "auto | manual (default: auto)",
-  "resize": {
-    "scalePercent": 50,
-    "width": 1200,
-    "height": 800,
-    "fit": "inside | cover | contain | fill | outside (default: inside)",
-    "withoutEnlargement": true
-  },
-  "options": {
-    "quality": 82,
-    "targetSizeKb": 150,
-    "lossless": false,
-    "nearLossless": false,
-    "effort": 4,
-    "mozjpeg": true,
-    "progressive": true,
-    "chromaSubsampling": "4:2:0 | 4:4:4",
-    "palette": true,
-    "colours": 256,
-    "compressionLevel": 9,
-    "dither": 1.0,
-    "alphaQuality": 90,
-    "smartSubsample": true,
-    "webpPreset": "default | photo | picture | drawing | icon | text",
-    "tiffCompression": "lzw | deflate | jpeg | webp",
-    "stripMetadata": true,
-    "autoOrient": true,
-    "background": "#ffffff"
-  }
-}
-```
+---
 
-#### Field Constraints
-- `resize.scalePercent` (`1..400`) is mutually exclusive with `resize.width` / `resize.height` (`1..16384`).
-- `expireSeconds` (`60..172800`) applies when `output === "tmpfiles"`.
-- `options.quality` (`1..100`), `options.targetSizeKb` (`> 0`, max `100000`), `options.colours` (`2..256`), `options.compressionLevel` (`0..9`), `options.dither` (`0..1`), `options.alphaQuality` (`0..100`).
-- `options.effort` (`0..9` accepted in schema) is automatically clamped per format (`webp`: `0..6`, `png`/`gif`: `1..10`, `avif`: `0..9`).
-- `options.background` accepts hex (`#rgb`..`#rrggbbaa`), `rgb(...)`, `rgba(...)`, or CSS color names.
+## 5. Output Naming (`name` -> `output.name` & `output.filename`)
 
-> For `POST /api/demo/process`, include an additional top-level object:
-> `"challenge": { "token": "<from GET /api/demo/challenge>", "answer": "<puzzle answer>", "honeypot": "" }`.
+Passing `"name": "My Hero Banner!!"` produces:
+- `output.name`: `"my-hero-banner"`
+- `output.filename`: `"my-hero-banner.webp"` (extension matches resolved output format)
 
-### Success Response (`200 OK`)
+Behavior:
+- Strips directory components (`/` and `\`), dots leading filenames, and unsafe punctuation; normalizes spaces/symbols to hyphens; truncates base name to 64 characters; falls back to `"processed"` if nothing valid remains.
+- Used as the default `download` filename on `/`, passed as `name` to imgBB (`form.append('name', ...)`), and forwarded as filename/metadata to `webhook` targets.
 
-**When `output: "base64"`:**
+---
+
+## 6. `imgbb` Integration (`output: "imgbb"`)
+
+Uploads the compressed/converted image via `POST https://api.imgbb.com/1/upload` (`multipart/form-data`, max **32 MiB** = `33,554,432` bytes).
+
+- **API Key Resolution:** Uses request `imgbb.apiKey` first if supplied; otherwise reads server `IMGBB_API_KEY`. If neither exists, responds `503 IMGBB_NOT_CONFIGURED`. Any error messages returned upstream automatically redact the API key before reaching the client.
+- **Expiration:** Uses `imgbb.expiration` (`60`–`15552000` seconds) or falls back to `IMGBB_DEFAULT_EXPIRATION`.
+- **Response Shape:**
+
 ```json
 {
   "ok": true,
-  "input": {
-    "format": "png",
-    "width": 1600,
-    "height": 1200,
-    "bytes": 845120,
-    "hasAlpha": true
-  },
+  "input": { "format": "png", "width": 1200, "height": 800, "bytes": 420100, "hasAlpha": true },
   "output": {
-    "type": "base64",
+    "type": "imgbb",
     "format": "webp",
     "mimeType": "image/webp",
-    "width": 800,
-    "height": 600,
-    "bytes": 96420,
-    "savingsPercent": 88.59,
+    "name": "hero-banner",
+    "filename": "hero-banner.webp",
+    "width": 600,
+    "height": 400,
+    "bytes": 38420,
+    "savingsPercent": 90.85,
     "hasAlpha": true,
-    "base64": "UklGR..."
-  },
-  "applied": {
-    "mode": "auto",
-    "pipeline": ["decode", "autoOrient", "resize", "encode:webp"],
-    "sizeGuardTriggered": false,
-    "params": {
-      "quality": 82,
-      "alphaQuality": 90,
-      "smartSubsample": true,
-      "effort": 4
+    "url": "https://i.ibb.co/.../hero-banner.webp",
+    "displayUrl": "https://i.ibb.co/.../hero-banner.webp",
+    "viewerUrl": "https://ibb.co/...",
+    "deleteUrl": "https://ibb.co/.../...",
+    "imgbb": {
+      "data": { "id": "...", "title": "...", "url_viewer": "...", "url": "...", "display_url": "...", "width": "600", "height": "400", "size": 38420, "time": 1733680000, "expiration": 3600, "image": {}, "thumb": {}, "medium": {}, "delete_url": "..." },
+      "success": true,
+      "status": 200
     }
-  }
-}
-```
-
-**When `output: "tmpfiles"`:**
-```json
-{
-  "ok": true,
-  "input": { "format": "png", "width": 2400, "height": 1800, "bytes": 5240000, "hasAlpha": false },
-  "output": {
-    "type": "tmpfiles",
-    "format": "avif",
-    "mimeType": "image/avif",
-    "width": 2400,
-    "height": 1800,
-    "bytes": 312400,
-    "savingsPercent": 94.04,
-    "hasAlpha": false,
-    "url": "https://tmpfiles.org/987654/processed.avif",
-    "directUrl": "https://tmpfiles.org/dl/987654/processed.avif",
-    "expiresInSeconds": 3600
   },
-  "applied": {
-    "mode": "auto",
-    "pipeline": ["decode", "autoOrient", "encode:avif"],
-    "sizeGuardTriggered": false,
-    "params": { "quality": 58, "effort": 4, "chromaSubsampling": "4:2:0" }
-  }
+  "applied": { "mode": "auto", "pipeline": ["auto-orient", "strip-metadata", "webp"], "sizeGuardTriggered": false, "params": {} }
 }
 ```
-
-### Error Responses
-
-All errors return `{ "ok": false, "error": { "code": "...", "message": "..." } }`:
-
-| HTTP | Error Codes | Cause |
-| :--- | :--- | :--- |
-| `400` | `INVALID_JSON`, `VALIDATION_ERROR`, `INVALID_BASE64`, `INVALID_URL`, `SSRF_BLOCKED`, `DNS_LOOKUP_FAILED`, `TOO_MANY_REDIRECTS`, `EMPTY_IMAGE`, `UNSUPPORTED_FORMAT`, `PIXEL_LIMIT_EXCEEDED`, `INVALID_OPTION` | Bad JSON, unknown/conflicting fields, invalid base64/URL, blocked private IP, unrecognized image magic bytes, or pixel/color limits exceeded. |
-| `401` | `UNAUTHORIZED` | Missing or invalid `x-api-key` / `Authorization: Bearer` header. |
-| `403` | `CHALLENGE_EXPIRED`, `CHALLENGE_INVALID_SIGNATURE`, `CHALLENGE_WRONG_ANSWER`, `CHALLENGE_HONEYPOT`, `CHALLENGE_REPLAYED` | Demo human challenge failed on `/api/demo/process`. |
-| `413` | `PAYLOAD_TOO_LARGE` | Request body, decoded base64, or remote image stream exceeds configured byte cap. |
-| `422` | `INVALID_IMAGE` | Corrupt or truncated image bitstream / BMP / ICO / JXL payload. |
-| `429` | `CHALLENGE_RATE_LIMITED` | Demo IP exceeded 10 requests/minute on warm container. |
-| `502` | `FETCH_FAILED`, `UPSTREAM_ERROR`, `TMPFILES_UPLOAD_FAILED` | Upstream URL fetch failed or `tmpfiles.org` upload failed. |
-| `503` | `SERVICE_UNAVAILABLE` | `API_KEYS` is empty / not configured. |
-| `504` | `FETCH_TIMEOUT` | Upstream image download exceeded 10s timeout. |
 
 ---
 
-## 6. Code Examples
+## 7. Custom Authenticated Endpoint Upload (`output: "webhook"`)
 
-### 1. cURL — Base64 Auto-Optimize + Resize + Target KB
+Allows your server pipeline to upload the processed image directly to a third-party storage bucket, CMS media API, or private backend endpoint while attaching authentication headers and/or session cookies.
+
+### Configuration (`webhook` object)
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | `string` (required) | — | Public `http://` or `https://` endpoint URL. Checked against SSRF IP blocks; redirects are disabled (`allowRedirects: false`). |
+| `payloadFormat` | `"multipart"` \| `"binary"` \| `"json"` | `"multipart"` | Request body wire format (details below). |
+| `method` | `"POST"` \| `"PUT"` | `"PUT"` for `binary`, else `"POST"` | HTTP method sent to `webhook.url`. |
+| `fileFieldName` | `string` | `"file"` | Multipart form part name carrying the image file (`multipart` only). |
+| `extraFields` | `Record<string, string>` (&le;20) | — | Extra key/value string fields included in `multipart` form or merged into `json` payload. |
+| `headers` | `Record<string, string>` (&le;30) | — | Custom HTTP headers (must match `^[A-Za-z0-9-]+$`, no `\r`, `\n`, `\0`). |
+| `cookie` | `string` (&le;4096) | — | Raw `Cookie` header string; automatically appended with `; ` if `headers` already sets `Cookie`. |
+| `timeoutMs` | int `1000–30000` | `15000` | Upstream socket timeout in milliseconds. |
+
+### Payload Formats Explained
+
+1. **`"multipart"` (default):**
+   - Sends `Content-Type: multipart/form-data; boundary=...` (cannot be overridden by `webhook.headers`, otherwise `400 FORBIDDEN_HEADER`).
+   - Appends every key from `extraFields` (skipping any key equal to `fileFieldName`), then appends the image Blob under `fileFieldName` with filename `output.filename` and MIME type `output.mimeType`.
+2. **`"binary"`:**
+   - Sends the raw encoded `Buffer` directly as the HTTP body (ideal for S3/R2/GCS signed URLs or raw upload APIs).
+   - Sets default `Content-Type: <output.mimeType>` (can be overridden) and `X-Image-Filename: <output.filename>` (unless already provided).
+   - Defaults `method` to `"PUT"` if omitted.
+3. **`"json"`:**
+   - Sends `Content-Type: application/json` with `{ ...extraFields, name, filename, format, mimeType, bytes, width, height, base64 }`.
+
+### Header Security Restrictions
+The following hop-by-hop and host headers are rejected with `400 FORBIDDEN_HEADER`:
+`host`, `content-length`, `transfer-encoding`, `connection`, `upgrade`, `keep-alive`, `proxy-connection`.
+
+### Webhook Response Object (`output.webhook`)
+On HTTP `2xx`/`3xx-not-redirect` (`res.ok`):
+```json
+{
+  "type": "webhook",
+  "format": "webp",
+  "mimeType": "image/webp",
+  "name": "avatar",
+  "filename": "avatar.webp",
+  "width": 512,
+  "height": 512,
+  "bytes": 18240,
+  "savingsPercent": 72.1,
+  "hasAlpha": true,
+  "webhook": {
+    "url": "https://api.example.com/upload",
+    "method": "POST",
+    "payloadFormat": "multipart",
+    "status": 201,
+    "contentType": "application/json",
+    "truncated": false,
+    "body": { "uploadedId": "img_987" }
+  }
+}
+```
+- Captures up to **16 KB (`16,384` bytes)** of the upstream response body (`truncated: true` if larger) and automatically parses JSON when the upstream `content-type` includes `json`.
+- If the upstream endpoint responds with HTTP `>= 400`, API returns `502 WEBHOOK_UPSTREAM_ERROR` with `error.details: { targetStatus, targetBody }`. If it responds with a redirect (`3xx`), API returns `502 WEBHOOK_REDIRECT_BLOCKED`.
+
+---
+
+## 8. Environment Variables & Production Hardening
+
+| Variable | Dev Default | Production Requirement |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | Set `"production"`. |
+| `PORT` | `3000` | Listening port. |
+| `API_KEYS` | `[]` | **Required** non-empty comma-separated secret keys. |
+| `CORS_ORIGINS` | `[]` | Explicit origin URLs (wildcard `*` throws at startup). |
+| `CHALLENGE_SECRET` | Random 32 bytes | **Required** `>= 16` char secret so multi-instance serverless challenge verification stays stateless. |
+| `MAX_IMAGE_BYTES` | `26214400` | Positive integer bytes limit for `/api/v1/process`. |
+| `DEMO_MAX_IMAGE_BYTES` | `10485760` | Positive integer bytes limit for `/api/demo/process`. |
+| `MAX_INPUT_PIXELS` | `64000000` | Maximum `width * height` pixels accepted for decode. |
+| `IMGBB_API_KEY` | `undefined` | Server-side imgBB API key used when `imgbb.apiKey` is omitted. |
+| `IMGBB_DEFAULT_EXPIRATION` | `undefined` | Optional default imgBB expiration clamped to `60–15552000`. |
+
+---
+
+## 9. Complete Error Reference
+
+| HTTP | `error.code` | Cause |
+| --- | --- | --- |
+| `400` | `INVALID_JSON` | Malformed JSON body. |
+| `400` | `VALIDATION_ERROR` | Schema failure (`base64` XOR `url`, invalid `icoSizes`+`resize`, missing `webhook`, etc.). |
+| `400` | `INVALID_BASE64` | Corrupted or empty base64 payload. |
+| `400` | `INVALID_URL` / `SSRF_BLOCKED` / `DNS_LOOKUP_FAILED` / `TOO_MANY_REDIRECTS` | Unsafe, private IP, non-http(s), unresolvable, or redirect-loop URL. |
+| `400` | `INVALID_HEADER` / `FORBIDDEN_HEADER` | Control characters in header/cookie or forbidden hop-by-hop/Content-Type header on `webhook`. |
+| `400` | `PIXEL_LIMIT_EXCEEDED` / `UNSUPPORTED_FORMAT` / `INVALID_OPTION` | Source exceeds `MAX_INPUT_PIXELS` or incompatible image/format option. |
+| `401` | `UNAUTHORIZED` | Missing or invalid `x-api-key` / `Authorization: Bearer` header. |
+| `403` | `CHALLENGE_*` | Failed, replayed, expired, or honeypot-tripped demo puzzle. |
+| `413` | `PAYLOAD_TOO_LARGE` | Request, fetched image, or imgBB upload (`> 32 MiB`) exceeds byte limit. |
+| `422` | `INVALID_IMAGE` / `IMGBB_UPLOAD_FAILED` | HTML page instead of image, corrupt binary, or imgBB 4xx rejection. |
+| `429` | `CHALLENGE_RATE_LIMITED` | Too many demo submissions from same IP within window. |
+| `502` | `FETCH_FAILED` / `UPSTREAM_ERROR` / `IMGBB_UPLOAD_FAILED` / `WEBHOOK_REDIRECT_BLOCKED` / `WEBHOOK_UPSTREAM_ERROR` | Upstream network failure, redirect from webhook target, or `>= 400` response. |
+| `503` | `SERVICE_UNAVAILABLE` / `IMGBB_NOT_CONFIGURED` | Missing `API_KEYS` or missing `IMGBB_API_KEY`. |
+| `504` | `FETCH_TIMEOUT` | Upstream image fetch, imgBB upload (20s), or webhook request timed out. |
+
+---
+
+## 10. End-to-End Usage Examples
+
+### cURL — Convert to `.jxl` & Host on imgBB
+
 ```bash
-curl -X POST https://your-app.vercel.app/api/v1/process \
+curl -X POST https://your-host.vercel.app/api/v1/process \
   -H "Content-Type: application/json" \
   -H "x-api-key: YOUR_API_KEY" \
   -d '{
-    "base64": "iVBORw0KGgoAAAANSUhEUg...",
-    "format": "webp",
-    "resize": { "scalePercent": 50 },
-    "options": { "targetSizeKb": 120, "alphaQuality": 92 }
+    "url": "https://example.com/photo.png",
+    "name": "hero-jxl",
+    "format": "jxl",
+    "output": "imgbb",
+    "imgbb": { "expiration": 3600 },
+    "options": { "quality": 80, "effort": 6 }
   }'
 ```
 
-### 2. cURL — Bypass Vercel 4.5 MB Limit via `tmpfiles.org`
+### cURL — Generate Multi-Size `.ico` & Push to Authenticated Webhook
+
 ```bash
-curl -X POST https://your-app.vercel.app/api/v1/process \
+curl -X POST https://your-host.vercel.app/api/v1/process \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
-    "url": "https://tmpfiles.org/123456/huge-image.png",
-    "format": "avif",
-    "output": "tmpfiles",
-    "expireSeconds": 7200,
-    "resize": { "width": 1920, "fit": "inside" },
-    "options": { "quality": 58, "effort": 4 }
+    "base64": "iVBORw0KGgoAAAANSUhEUg...",
+    "name": "app-favicon",
+    "format": "ico",
+    "options": { "icoSizes": [16, 32, 48] },
+    "output": "webhook",
+    "webhook": {
+      "url": "https://api.example.com/uploads/icon",
+      "method": "POST",
+      "payloadFormat": "multipart",
+      "fileFieldName": "file",
+      "headers": { "Authorization": "Bearer YOUR_TARGET_TOKEN" },
+      "cookie": "session=abc123; csrf=xyz",
+      "extraFields": { "environment": "prod" }
+    }
   }'
 ```
 
-### 3. Node.js (`fetch`) — Convert Transparent PNG/JXL or Flatten to JPEG
-```js
-import { readFile } from 'node:fs/promises';
+### Node.js (`fetch`) — Scaled Resize + `targetSizeKb`
 
-const inputBase64 = (await readFile('./input.png')).toString('base64');
-
-const res = await fetch('https://your-app.vercel.app/api/v1/process', {
+```ts
+const res = await fetch('https://your-host.vercel.app/api/v1/process', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'x-api-key': process.env.IMAGE_API_KEY,
+    'x-api-key': process.env.API_KEY!,
   },
   body: JSON.stringify({
-    base64: inputBase64,
-    format: 'jpeg',
+    url: 'https://example.com/large-asset.png',
+    name: 'card-thumb',
+    format: 'webp',
     mode: 'manual',
-    resize: { width: 1200, height: 800, fit: 'cover' },
-    options: {
-      mozjpeg: true,
-      progressive: true,
-      quality: 82,
-      background: '#ffffff',
-      stripMetadata: true,
-    },
+    resize: { scalePercent: 50 },
+    options: { targetSizeKb: 120 },
   }),
 });
-
-const data = await res.json();
-if (!res.ok) throw new Error(`${data.error.code}: ${data.error.message}`);
-console.log(data.output.format, data.output.bytes, `${data.output.savingsPercent}% saved`);
+const payload = await res.json();
+console.log(payload.output.filename, payload.output.bytes, payload.output.savingsPercent);
 ```
 
-### 4. Python (`requests`) — Decode `.jxl` / `.bmp` / `.ico` & Save Processed Output
-```python
-import base64
-import requests
-
-with open("photo.jxl", "rb") as f:
-    b64 = base64.b64encode(f.read()).decode("utf-8")
-
-resp = requests.post(
-    "https://your-app.vercel.app/api/v1/process",
-    headers={"x-api-key": "YOUR_API_KEY"},
-    json={
-        "base64": b64,
-        "format": "webp",
-        "mode": "auto",
-        "options": {"alphaQuality": 90},
-    },
-    timeout=30,
-)
-resp.raise_for_status()
-payload = resp.json()
-
-with open(f"out.{payload['output']['format']}", "wb") as out:
-    out.write(base64.b64decode(payload["output"]["base64"]))
-```
