@@ -1,0 +1,476 @@
+import { type OutputInfo, type Sharp } from 'sharp';
+import { decodeToSharp, type DecodedInput, type InputFormat } from './decode.js';
+
+export type OutputFormat = 'auto' | 'jpeg' | 'png' | 'webp' | 'avif' | 'gif' | 'tiff';
+export type ConcreteFormat = Exclude<OutputFormat, 'auto'>;
+
+export interface ResizeOptions {
+  scalePercent?: number;
+  width?: number;
+  height?: number;
+  fit?: 'inside' | 'cover' | 'contain' | 'fill' | 'outside';
+  withoutEnlargement?: boolean;
+}
+
+export interface CompressionOptions {
+  quality?: number;
+  targetSizeKb?: number;
+  lossless?: boolean;
+  nearLossless?: boolean;
+  effort?: number;
+  mozjpeg?: boolean;
+  progressive?: boolean;
+  chromaSubsampling?: '4:2:0' | '4:4:4';
+  palette?: boolean;
+  colours?: number;
+  compressionLevel?: number;
+  dither?: number;
+  alphaQuality?: number;
+  smartSubsample?: boolean;
+  webpPreset?: 'default' | 'photo' | 'picture' | 'drawing' | 'icon' | 'text';
+  tiffCompression?: 'lzw' | 'deflate' | 'jpeg' | 'webp';
+  stripMetadata?: boolean;
+  autoOrient?: boolean;
+  background?: string;
+}
+
+export interface ProcessRequestOptions {
+  format?: OutputFormat;
+  mode?: 'auto' | 'manual';
+  resize?: ResizeOptions;
+  options?: CompressionOptions;
+}
+
+export interface ProcessResult {
+  buffer: Buffer;
+  mimeType: string;
+  outputFormat: ConcreteFormat;
+  width: number;
+  height: number;
+  hasAlpha: boolean;
+  input: {
+    format: InputFormat;
+    width: number;
+    height: number;
+    bytes: number;
+    hasAlpha: boolean;
+  };
+  savingsPercent: number;
+  pipeline: string[];
+  sizeGuardTriggered: boolean;
+  targetSizeReached?: boolean;
+  appliedParams: Record<string, unknown>;
+}
+
+const MIME_TYPES: Record<ConcreteFormat, string> = {
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+  tiff: 'image/tiff',
+};
+
+const ENCODABLE_SET = new Set<string>(Object.keys(MIME_TYPES));
+
+interface EncodedAttempt {
+  data: Buffer;
+  info: OutputInfo;
+  params: Record<string, unknown>;
+}
+
+function isEncodableFormat(fmt: string): fmt is ConcreteFormat {
+  return ENCODABLE_SET.has(fmt);
+}
+
+function buildEncoderParams(
+  targetFormat: ConcreteFormat,
+  mode: 'auto' | 'manual',
+  decoded: DecodedInput,
+  opts: CompressionOptions,
+  qualityOverride?: number,
+): Record<string, unknown> {
+  const pixels = decoded.width * decoded.height;
+  const q = qualityOverride ?? opts.quality;
+
+  if (targetFormat === 'jpeg') {
+    const base =
+      mode === 'auto'
+        ? {
+            mozjpeg: true,
+            progressive: true,
+            quality: pixels > 4_000_000 ? 78 : 82,
+            chromaSubsampling: '4:2:0' as const,
+          }
+        : {
+            mozjpeg: true,
+            quality: 82,
+          };
+    return {
+      ...base,
+      ...(opts.mozjpeg !== undefined ? { mozjpeg: opts.mozjpeg } : {}),
+      ...(opts.progressive !== undefined ? { progressive: opts.progressive } : {}),
+      ...(opts.chromaSubsampling !== undefined ? { chromaSubsampling: opts.chromaSubsampling } : {}),
+      ...(q !== undefined ? { quality: q } : {}),
+    };
+  }
+
+  if (targetFormat === 'png') {
+    const lossless = opts.lossless === true;
+    const base =
+      mode === 'auto'
+        ? {
+            palette: !lossless,
+            quality: 88,
+            compressionLevel: 9,
+            adaptiveFiltering: true,
+            effort: 7,
+          }
+        : {
+            palette: opts.palette ?? false,
+            compressionLevel: 9,
+            adaptiveFiltering: true,
+          };
+    return {
+      ...base,
+      ...(opts.palette !== undefined ? { palette: lossless ? false : opts.palette } : {}),
+      ...(opts.compressionLevel !== undefined ? { compressionLevel: opts.compressionLevel } : {}),
+      ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
+      ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
+      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(q !== undefined ? { quality: q } : {}),
+    };
+  }
+
+  if (targetFormat === 'webp') {
+    const base =
+      mode === 'auto'
+        ? {
+            quality: 82,
+            alphaQuality: 90,
+            smartSubsample: true,
+            effort: 4,
+          }
+        : {
+            quality: 82,
+            effort: 4,
+          };
+    return {
+      ...base,
+      ...(opts.alphaQuality !== undefined ? { alphaQuality: opts.alphaQuality } : {}),
+      ...(opts.lossless !== undefined ? { lossless: opts.lossless } : {}),
+      ...(opts.nearLossless !== undefined ? { nearLossless: opts.nearLossless } : {}),
+      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.smartSubsample !== undefined ? { smartSubsample: opts.smartSubsample } : {}),
+      ...(opts.webpPreset !== undefined ? { preset: opts.webpPreset } : {}),
+      ...(q !== undefined ? { quality: q } : {}),
+    };
+  }
+
+  if (targetFormat === 'avif') {
+    const base =
+      mode === 'auto'
+        ? {
+            quality: 58,
+            effort: 4,
+            chromaSubsampling: '4:2:0' as const,
+          }
+        : {
+            quality: 58,
+            effort: 4,
+          };
+    return {
+      ...base,
+      ...(opts.lossless !== undefined ? { lossless: opts.lossless } : {}),
+      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.chromaSubsampling !== undefined ? { chromaSubsampling: opts.chromaSubsampling } : {}),
+      ...(q !== undefined ? { quality: q } : {}),
+    };
+  }
+
+  if (targetFormat === 'gif') {
+    const base =
+      mode === 'auto'
+        ? { effort: 7, colours: 256, dither: 1.0 }
+        : { effort: 7, colours: 256 };
+    return {
+      ...base,
+      ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
+      ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
+      ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
+    };
+  }
+
+  // tiff
+  const base =
+    mode === 'auto'
+      ? {
+          compression: decoded.hasAlpha ? ('lzw' as const) : ('webp' as const),
+          quality: 82,
+        }
+      : {
+          compression: 'lzw' as const,
+        };
+  return {
+    ...base,
+    ...(opts.tiffCompression !== undefined ? { compression: opts.tiffCompression } : {}),
+    ...(q !== undefined ? { quality: q } : {}),
+  };
+}
+
+async function encodeOnce(
+  base: Sharp,
+  targetFormat: ConcreteFormat,
+  decoded: DecodedInput,
+  mode: 'auto' | 'manual',
+  opts: CompressionOptions,
+  qualityOverride?: number,
+): Promise<EncodedAttempt> {
+  let chain = base.clone();
+  if (targetFormat === 'jpeg' && (decoded.hasAlpha || opts.background !== undefined)) {
+    chain = chain.flatten({ background: opts.background ?? '#ffffff' });
+  }
+
+  const params = buildEncoderParams(targetFormat, mode, decoded, opts, qualityOverride);
+
+  if (targetFormat === 'jpeg') chain = chain.jpeg(params);
+  else if (targetFormat === 'png') chain = chain.png(params);
+  else if (targetFormat === 'webp') chain = chain.webp(params);
+  else if (targetFormat === 'avif') chain = chain.avif(params);
+  else if (targetFormat === 'gif') chain = chain.gif(params);
+  else chain = chain.tiff(params);
+
+  const { data, info } = await chain.toBuffer({ resolveWithObject: true });
+  return { data, info, params };
+}
+
+async function encodeWithTargetSize(
+  base: Sharp,
+  targetFormat: ConcreteFormat,
+  decoded: DecodedInput,
+  mode: 'auto' | 'manual',
+  opts: CompressionOptions,
+): Promise<EncodedAttempt & { targetSizeReached: boolean }> {
+  const targetBytes = Math.round((opts.targetSizeKb ?? 0) * 1024);
+  const adjustedOpts: CompressionOptions =
+    targetFormat === 'png'
+      ? { ...opts, lossless: false, palette: true }
+      : { ...opts, lossless: false };
+
+  if (targetFormat === 'gif') {
+    const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts);
+    return { ...attempt, targetSizeReached: attempt.data.length <= targetBytes };
+  }
+
+  const lowAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, 25);
+  if (lowAttempt.data.length > targetBytes) {
+    return { ...lowAttempt, targetSizeReached: false };
+  }
+
+  const highAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, 95);
+  if (highAttempt.data.length <= targetBytes) {
+    return { ...highAttempt, targetSizeReached: true };
+  }
+
+  let lo = 26;
+  let hi = 94;
+  let best = lowAttempt;
+  for (let step = 0; step < 5 && lo <= hi; step++) {
+    const mid = Math.floor((lo + hi) / 2);
+    const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, mid);
+    if (attempt.data.length <= targetBytes) {
+      best = attempt;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  return { ...best, targetSizeReached: true };
+}
+
+export async function processImageBuffer(
+  inputBuffer: Buffer,
+  params: ProcessRequestOptions,
+  maxInputPixels: number,
+): Promise<ProcessResult> {
+  const mode = params.mode ?? 'auto';
+  const requestedFormat = params.format ?? 'auto';
+  const opts = params.options ?? {};
+  const autoOrient = opts.autoOrient ?? true;
+  const stripMetadata = opts.stripMetadata ?? true;
+
+  const decoded = await decodeToSharp(inputBuffer, maxInputPixels);
+  let base = decoded.sharpInput;
+  const pipelineSteps = ['decode'];
+
+  if (autoOrient && decoded.isNativeSharp) {
+    base = base.rotate();
+    pipelineSteps.push('autoOrient');
+  }
+
+  const swapped = autoOrient && decoded.orientation >= 5 && decoded.orientation <= 8;
+  const orientedW = swapped ? decoded.height : decoded.width;
+  const orientedH = swapped ? decoded.width : decoded.height;
+
+  const hasScaleResize = params.resize?.scalePercent !== undefined;
+  const hasPixelResize =
+    params.resize?.width !== undefined || params.resize?.height !== undefined;
+  const hasResize = hasScaleResize || hasPixelResize;
+
+  if (hasScaleResize && params.resize?.scalePercent !== undefined) {
+    const factor = params.resize.scalePercent / 100;
+    const width = Math.max(1, Math.round(orientedW * factor));
+    const height = Math.max(1, Math.round(orientedH * factor));
+    base = base.resize({ width, height, fit: 'fill', withoutEnlargement: false });
+    pipelineSteps.push('resize');
+  } else if (hasPixelResize) {
+    base = base.resize({
+      width: params.resize?.width,
+      height: params.resize?.height,
+      fit: params.resize?.fit ?? 'inside',
+      withoutEnlargement: params.resize?.withoutEnlargement ?? true,
+    });
+    pipelineSteps.push('resize');
+  }
+
+  if (!stripMetadata) {
+    base = base.keepMetadata();
+  }
+
+  let targetFormat: ConcreteFormat;
+  if (requestedFormat === 'auto') {
+    if (mode === 'manual') {
+      targetFormat = isEncodableFormat(decoded.detectedFormat) ? decoded.detectedFormat : 'webp';
+    } else {
+      targetFormat = 'webp';
+    }
+  } else {
+    targetFormat = requestedFormat;
+  }
+
+  let attempt: EncodedAttempt;
+  let targetSizeReached: boolean | undefined;
+
+  const runEncode = async (fmt: ConcreteFormat): Promise<EncodedAttempt> => {
+    if (opts.targetSizeKb !== undefined) {
+      const targeted = await encodeWithTargetSize(base, fmt, decoded, mode, opts);
+      targetSizeReached = targeted.targetSizeReached;
+      return targeted;
+    }
+
+    if (
+      mode === 'auto' &&
+      fmt === 'png' &&
+      opts.palette === undefined &&
+      opts.lossless !== true
+    ) {
+      const [paletted, lossless] = await Promise.all([
+        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: true }),
+        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: false }),
+      ]);
+      return paletted.data.length <= lossless.data.length ? paletted : lossless;
+    }
+
+    return encodeOnce(base, fmt, decoded, mode, opts);
+  };
+
+  attempt = await runEncode(targetFormat);
+
+  const allowSizeGuard =
+    mode === 'auto' &&
+    !hasResize &&
+    opts.targetSizeKb === undefined &&
+    opts.lossless !== true &&
+    (opts.quality === undefined || opts.quality < 95);
+
+  const needsTransformOrStrip =
+    (autoOrient && decoded.orientation > 1) || (stripMetadata && decoded.hasSensitiveMetadata);
+  const canPassthroughRaw = allowSizeGuard && !needsTransformOrStrip;
+
+  let sizeGuardTriggered = false;
+
+  // Size-first fallback when format === 'auto' in auto mode
+  if (
+    allowSizeGuard &&
+    requestedFormat === 'auto' &&
+    isEncodableFormat(decoded.detectedFormat) &&
+    decoded.detectedFormat !== targetFormat &&
+    attempt.data.length >= inputBuffer.length
+  ) {
+    if (canPassthroughRaw) {
+      targetFormat = decoded.detectedFormat;
+      attempt = {
+        data: inputBuffer,
+        info: {
+          format: decoded.detectedFormat,
+          size: inputBuffer.length,
+          width: orientedW,
+          height: orientedH,
+          channels: decoded.hasAlpha ? 4 : 3,
+          premultiplied: false,
+          hasAlpha: decoded.hasAlpha,
+        },
+        params: { passthrough: true },
+      };
+      sizeGuardTriggered = true;
+    } else {
+      const sameFmtAttempt = await runEncode(decoded.detectedFormat);
+      if (sameFmtAttempt.data.length < attempt.data.length) {
+        targetFormat = decoded.detectedFormat;
+        attempt = sameFmtAttempt;
+      }
+    }
+  } else if (
+    canPassthroughRaw &&
+    targetFormat === decoded.detectedFormat &&
+    attempt.data.length >= inputBuffer.length
+  ) {
+    attempt = {
+      data: inputBuffer,
+      info: {
+        format: decoded.detectedFormat,
+        size: inputBuffer.length,
+        width: orientedW,
+        height: orientedH,
+        channels: decoded.hasAlpha ? 4 : 3,
+        premultiplied: false,
+        hasAlpha: decoded.hasAlpha,
+      },
+      params: { passthrough: true },
+    };
+    sizeGuardTriggered = true;
+  }
+
+  if (targetFormat === 'jpeg' && (decoded.hasAlpha || opts.background !== undefined)) {
+    pipelineSteps.push('flatten');
+  }
+  pipelineSteps.push(sizeGuardTriggered ? `passthrough:${targetFormat}` : `encode:${targetFormat}`);
+
+  const outBytes = attempt.data.length;
+  const savingsPercent =
+    inputBuffer.length > 0
+      ? Number((((inputBuffer.length - outBytes) / inputBuffer.length) * 100).toFixed(2))
+      : 0;
+
+  return {
+    buffer: attempt.data,
+    mimeType: MIME_TYPES[targetFormat],
+    outputFormat: targetFormat,
+    width: attempt.info.width,
+    height: attempt.info.height,
+    hasAlpha: targetFormat !== 'jpeg' && attempt.info.channels === 4,
+    input: {
+      format: decoded.detectedFormat,
+      width: decoded.width,
+      height: decoded.height,
+      bytes: inputBuffer.length,
+      hasAlpha: decoded.hasAlpha,
+    },
+    savingsPercent,
+    pipeline: pipelineSteps,
+    sizeGuardTriggered,
+    ...(targetSizeReached !== undefined ? { targetSizeReached } : {}),
+    appliedParams: attempt.params,
+  };
+}
