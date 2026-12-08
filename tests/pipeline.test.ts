@@ -1,6 +1,8 @@
+import decodeIco from 'decode-ico';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { processImageBuffer } from '../src/lib/pipeline.js';
+import { decodeToSharp } from '../src/lib/decode.js';
+import { processImageBuffer, sanitizeImageName } from '../src/lib/pipeline.js';
 
 async function makeGradientPng(width: number, height: number, alpha = false): Promise<Buffer> {
   const channels = alpha ? 4 : 3;
@@ -195,5 +197,81 @@ describe('processImageBuffer', () => {
     await expect(
       processImageBuffer(validPng, { format: 'webp', resize: { scalePercent: 400 } }, 50_000),
     ).rejects.toMatchObject({ status: 400, code: 'PIXEL_LIMIT_EXCEEDED' });
+  });
+
+  it('sanitizes custom image names safely without path traversal', () => {
+    expect(sanitizeImageName('../../secret/my photo.png', 'webp')).toEqual({
+      baseName: 'my-photo',
+      filename: 'my-photo.webp',
+    });
+    expect(sanitizeImageName('...', 'jxl')).toEqual({
+      baseName: 'processed',
+      filename: 'processed.jxl',
+    });
+    expect(sanitizeImageName(undefined, 'ico')).toEqual({
+      baseName: 'processed',
+      filename: 'processed.ico',
+    });
+  });
+
+  it('encodes optimized single-frame and multi-size .ico preserving alpha and 256px ICO bounds', async () => {
+    const bigAlpha = await makeGradientPng(600, 300, true);
+    const singleIco = await processImageBuffer(bigAlpha, { format: 'ico', name: 'favicon.png' }, 10_000_000);
+
+    expect(singleIco.outputFormat).toBe('ico');
+    expect(singleIco.mimeType).toBe('image/x-icon');
+    expect(singleIco.name).toBe('favicon');
+    expect(singleIco.filename).toBe('favicon.ico');
+    expect(singleIco.width).toBe(256);
+    expect(singleIco.height).toBe(128);
+    expect(singleIco.hasAlpha).toBe(true);
+
+    const parsedSingle = decodeIco(singleIco.buffer);
+    expect(parsedSingle).toHaveLength(1);
+    expect(parsedSingle[0].type).toBe('png');
+    expect(parsedSingle[0].width).toBe(256);
+    expect(parsedSingle[0].height).toBe(128);
+
+    const multiIco = await processImageBuffer(
+      bigAlpha,
+      { format: 'ico', options: { icoSizes: [16, 48, 256] } },
+      10_000_000,
+    );
+    expect(multiIco.width).toBe(256);
+    expect(multiIco.height).toBe(256);
+    const parsedMulti = decodeIco(multiIco.buffer);
+    expect(parsedMulti.map((l) => l.width)).toEqual([16, 48, 256]);
+    expect(multiIco.buffer.readUInt8(6 + 2 * 16)).toBe(0); // 256 encoded as 0 in ICONDIRENTRY
+  });
+
+  it('encodes optimized .jxl preserving alpha and supporting lossless and targetSizeKb', async () => {
+    const alphaPng = await makeGradientPng(64, 64, true);
+
+    const jxlAuto = await processImageBuffer(alphaPng, { format: 'jxl', mode: 'auto' }, 10_000_000);
+    expect(jxlAuto.outputFormat).toBe('jxl');
+    expect(jxlAuto.mimeType).toBe('image/jxl');
+    expect(jxlAuto.hasAlpha).toBe(true);
+    expect(jxlAuto.buffer.length).toBeLessThan(alphaPng.length);
+
+    const roundTrip = await decodeToSharp(jxlAuto.buffer, 10_000_000);
+    expect(roundTrip.detectedFormat).toBe('jxl');
+    expect(roundTrip.width).toBe(64);
+    expect(roundTrip.height).toBe(64);
+    expect(roundTrip.hasAlpha).toBe(true);
+
+    const jxlLossless = await processImageBuffer(
+      alphaPng,
+      { format: 'jxl', mode: 'manual', options: { lossless: true, effort: 3 } },
+      10_000_000,
+    );
+    expect(jxlLossless.outputFormat).toBe('jxl');
+
+    const jxlTargeted = await processImageBuffer(
+      alphaPng,
+      { format: 'jxl', options: { targetSizeKb: 4 } },
+      10_000_000,
+    );
+    expect(jxlTargeted.targetSizeReached).toBe(true);
+    expect(jxlTargeted.buffer.length).toBeLessThanOrEqual(4 * 1024);
   });
 });

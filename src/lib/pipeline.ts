@@ -1,7 +1,20 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { type OutputInfo, type Sharp } from 'sharp';
 import { DecodeError, decodeToSharp, type DecodedInput, type InputFormat } from './decode.js';
 
-export type OutputFormat = 'auto' | 'jpeg' | 'png' | 'webp' | 'avif' | 'gif' | 'tiff';
+const require = createRequire(import.meta.url);
+
+export type OutputFormat =
+  | 'auto'
+  | 'jpeg'
+  | 'png'
+  | 'webp'
+  | 'avif'
+  | 'gif'
+  | 'tiff'
+  | 'ico'
+  | 'jxl';
 export type ConcreteFormat = Exclude<OutputFormat, 'auto'>;
 
 export interface ResizeOptions {
@@ -29,12 +42,14 @@ export interface CompressionOptions {
   smartSubsample?: boolean;
   webpPreset?: 'default' | 'photo' | 'picture' | 'drawing' | 'icon' | 'text';
   tiffCompression?: 'lzw' | 'deflate' | 'jpeg' | 'webp';
+  icoSizes?: number[];
   stripMetadata?: boolean;
   autoOrient?: boolean;
   background?: string;
 }
 
 export interface ProcessRequestOptions {
+  name?: string;
   format?: OutputFormat;
   mode?: 'auto' | 'manual';
   resize?: ResizeOptions;
@@ -45,6 +60,8 @@ export interface ProcessResult {
   buffer: Buffer;
   mimeType: string;
   outputFormat: ConcreteFormat;
+  name: string;
+  filename: string;
   width: number;
   height: number;
   hasAlpha: boolean;
@@ -69,9 +86,27 @@ const MIME_TYPES: Record<ConcreteFormat, string> = {
   avif: 'image/avif',
   gif: 'image/gif',
   tiff: 'image/tiff',
+  ico: 'image/x-icon',
+  jxl: 'image/jxl',
 };
 
 const ENCODABLE_SET = new Set<string>(Object.keys(MIME_TYPES));
+const KNOWN_EXT_RE = /\.(png|jpe?g|webp|avif|gif|tiff?|ico|jxl|bmp|svg|heic|heif)$/i;
+
+export function sanitizeImageName(
+  rawName: string | undefined,
+  format: ConcreteFormat,
+): { baseName: string; filename: string } {
+  const trimmed = rawName?.trim() || '';
+  const leaf = trimmed.split(/[/\\]/).pop() ?? '';
+  const stem = leaf.replace(KNOWN_EXT_RE, '');
+  const safe = stem
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 80);
+  const baseName = safe || 'processed';
+  return { baseName, filename: `${baseName}.${format}` };
+}
 
 interface EncodedAttempt {
   data: Buffer;
@@ -86,6 +121,55 @@ function isEncodableFormat(fmt: string): fmt is ConcreteFormat {
 function clampEffort(val: number | undefined, min: number, max: number): number | undefined {
   if (val === undefined) return undefined;
   return Math.min(max, Math.max(min, Math.round(val)));
+}
+
+let jxlEncodeReady: Promise<
+  (
+    data: ImageData,
+    options?: { effort?: number; quality?: number; lossless?: boolean; progressive?: boolean },
+  ) => Promise<ArrayBuffer>
+> | null = null;
+
+async function getJxlEncoder() {
+  if (!jxlEncodeReady) {
+    jxlEncodeReady = (async () => {
+      const mod = await import('@jsquash/jxl/encode.js');
+      const wasmPath = require.resolve('@jsquash/jxl/codec/enc/jxl_enc.wasm');
+      const wasmBytes = await readFile(wasmPath);
+      const wasmModule = await WebAssembly.compile(wasmBytes);
+      await mod.init(wasmModule);
+      return mod.default;
+    })().catch((err) => {
+      jxlEncodeReady = null;
+      throw err;
+    });
+  }
+  return jxlEncodeReady;
+}
+
+function packPngsToIco(frames: Array<{ data: Buffer; width: number; height: number }>): Buffer {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(frames.length, 4);
+
+  let offset = 6 + frames.length * 16;
+  const entries: Buffer[] = [];
+  for (const frame of frames) {
+    const entry = Buffer.alloc(16);
+    entry.writeUInt8(frame.width >= 256 ? 0 : frame.width, 0);
+    entry.writeUInt8(frame.height >= 256 ? 0 : frame.height, 1);
+    entry.writeUInt8(0, 2);
+    entry.writeUInt8(0, 3);
+    entry.writeUInt16LE(1, 4);
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(frame.data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    entries.push(entry);
+    offset += frame.data.length;
+  }
+
+  return Buffer.concat([header, ...entries, ...frames.map((f) => f.data)]);
 }
 
 function buildEncoderParams(
@@ -120,7 +204,7 @@ function buildEncoderParams(
     };
   }
 
-  if (targetFormat === 'png') {
+  if (targetFormat === 'png' || targetFormat === 'ico') {
     const lossless = opts.lossless === true;
     const base =
       mode === 'auto'
@@ -193,6 +277,17 @@ function buildEncoderParams(
     };
   }
 
+  if (targetFormat === 'jxl') {
+    const lossless = opts.lossless === true;
+    const baseQuality = mode === 'auto' ? 78 : 75;
+    return {
+      quality: lossless ? 100 : (q ?? baseQuality),
+      effort: clampEffort(opts.effort, 1, 9) ?? 4,
+      lossless,
+      progressive: opts.progressive ?? false,
+    };
+  }
+
   if (targetFormat === 'gif') {
     const base =
       mode === 'auto'
@@ -223,6 +318,48 @@ function buildEncoderParams(
   };
 }
 
+function mapSharpFailure(err: unknown): DecodeError {
+  if (err instanceof DecodeError) return err;
+  const msg = err instanceof Error ? err.message : '';
+  if (/Unable to parse color|expected .* for background|color/i.test(msg)) {
+    return new DecodeError(400, 'INVALID_OPTION', 'Invalid option or background color value');
+  }
+  if (/pixel limit|Input image exceeds/i.test(msg)) {
+    return new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Image exceeds maximum pixel limit');
+  }
+  return new DecodeError(422, 'INVALID_IMAGE', 'Corrupt or truncated image data');
+}
+
+async function encodePngFrame(
+  chain: Sharp,
+  decoded: DecodedInput,
+  mode: 'auto' | 'manual',
+  opts: CompressionOptions,
+  qualityOverride?: number,
+): Promise<{ data: Buffer; info: OutputInfo; params: Record<string, unknown> }> {
+  if (
+    mode === 'auto' &&
+    qualityOverride === undefined &&
+    opts.palette === undefined &&
+    opts.lossless !== true &&
+    opts.targetSizeKb === undefined
+  ) {
+    const palParams = buildEncoderParams('png', mode, decoded, { ...opts, palette: true });
+    const lossParams = buildEncoderParams('png', mode, decoded, { ...opts, palette: false });
+    const [pal, loss] = await Promise.all([
+      chain.clone().png(palParams).toBuffer({ resolveWithObject: true }),
+      chain.clone().png(lossParams).toBuffer({ resolveWithObject: true }),
+    ]);
+    return pal.data.length <= loss.data.length
+      ? { ...pal, params: palParams }
+      : { ...loss, params: lossParams };
+  }
+
+  const params = buildEncoderParams('png', mode, decoded, opts, qualityOverride);
+  const res = await chain.clone().png(params).toBuffer({ resolveWithObject: true });
+  return { ...res, params };
+}
+
 async function encodeOnce(
   base: Sharp,
   targetFormat: ConcreteFormat,
@@ -232,6 +369,98 @@ async function encodeOnce(
   qualityOverride?: number,
 ): Promise<EncodedAttempt> {
   try {
+    if (targetFormat === 'jxl') {
+      const params = buildEncoderParams('jxl', mode, decoded, opts, qualityOverride) as {
+        quality: number;
+        effort: number;
+        lossless: boolean;
+        progressive: boolean;
+      };
+      const { data: raw, info } = await base
+        .clone()
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const encodeJxl = await getJxlEncoder();
+      const imageData = {
+        data: new Uint8ClampedArray(raw.buffer, raw.byteOffset, raw.byteLength),
+        width: info.width,
+        height: info.height,
+      } as ImageData;
+      const ab = await encodeJxl(imageData, params);
+      const data = Buffer.from(new Uint8Array(ab));
+      return {
+        data,
+        info: {
+          format: 'jxl',
+          size: data.length,
+          width: info.width,
+          height: info.height,
+          channels: decoded.hasAlpha ? 4 : 3,
+          premultiplied: false,
+          hasAlpha: decoded.hasAlpha,
+        },
+        params,
+      };
+    }
+
+    if (targetFormat === 'ico') {
+      if (opts.icoSizes && opts.icoSizes.length > 0) {
+        const sizes = [...new Set(opts.icoSizes)].sort((a, b) => a - b);
+        const frames: Array<{ data: Buffer; width: number; height: number; hasAlpha: boolean }> = [];
+        let lastParams: Record<string, unknown> = {};
+        for (const size of sizes) {
+          const sizedChain = base.clone().resize({
+            width: size,
+            height: size,
+            fit: 'contain',
+            background: { r: 0, g: 0, b: 0, alpha: 0 },
+          });
+          const frame = await encodePngFrame(sizedChain, decoded, mode, opts, qualityOverride);
+          frames.push({
+            data: frame.data,
+            width: frame.info.width,
+            height: frame.info.height,
+            hasAlpha: frame.info.channels === 4,
+          });
+          lastParams = frame.params;
+        }
+        const icoBuf = packPngsToIco(frames);
+        const largest = frames[frames.length - 1];
+        return {
+          data: icoBuf,
+          info: {
+            format: 'ico',
+            size: icoBuf.length,
+            width: largest.width,
+            height: largest.height,
+            channels: largest.hasAlpha ? 4 : 3,
+            premultiplied: false,
+            hasAlpha: largest.hasAlpha,
+          },
+          params: { ...lastParams, icoSizes: sizes },
+        };
+      }
+
+      const frame = await encodePngFrame(base, decoded, mode, opts, qualityOverride);
+      const icoBuf = packPngsToIco([
+        { data: frame.data, width: frame.info.width, height: frame.info.height },
+      ]);
+      return {
+        data: icoBuf,
+        info: {
+          format: 'ico',
+          size: icoBuf.length,
+          width: frame.info.width,
+          height: frame.info.height,
+          channels: frame.info.channels,
+          premultiplied: false,
+          hasAlpha: frame.info.channels === 4,
+        },
+        params: frame.params,
+      };
+    }
+
     let chain = base.clone();
     if (targetFormat === 'jpeg' && (decoded.hasAlpha || opts.background !== undefined)) {
       chain = chain.flatten({ background: opts.background ?? '#ffffff' });
@@ -249,15 +478,7 @@ async function encodeOnce(
     const { data, info } = await chain.toBuffer({ resolveWithObject: true });
     return { data, info, params };
   } catch (err) {
-    if (err instanceof DecodeError) throw err;
-    const msg = err instanceof Error ? err.message : '';
-    if (/Unable to parse color|expected .* for background|color/i.test(msg)) {
-      throw new DecodeError(400, 'INVALID_OPTION', 'Invalid option or background color value');
-    }
-    if (/pixel limit|Input image exceeds/i.test(msg)) {
-      throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Image exceeds maximum pixel limit');
-    }
-    throw new DecodeError(422, 'INVALID_IMAGE', 'Corrupt or truncated image data');
+    throw mapSharpFailure(err);
   }
 }
 
@@ -270,7 +491,7 @@ async function encodeWithTargetSize(
 ): Promise<EncodedAttempt & { targetSizeReached: boolean }> {
   const targetBytes = Math.round((opts.targetSizeKb ?? 0) * 1024);
   const adjustedOpts: CompressionOptions =
-    targetFormat === 'png'
+    targetFormat === 'png' || targetFormat === 'ico'
       ? { ...opts, lossless: false, palette: true }
       : { ...opts, lossless: false };
 
@@ -335,14 +556,32 @@ export async function processImageBuffer(
     params.resize?.width !== undefined || params.resize?.height !== undefined;
   const hasResize = hasScaleResize || hasPixelResize;
 
+  let targetFormat: ConcreteFormat;
+  if (requestedFormat === 'auto') {
+    if (mode === 'manual') {
+      targetFormat = isEncodableFormat(decoded.detectedFormat) ? decoded.detectedFormat : 'webp';
+    } else {
+      targetFormat = 'webp';
+    }
+  } else {
+    targetFormat = requestedFormat;
+  }
+
+  let estW = orientedW;
+  let estH = orientedH;
   if (hasScaleResize && params.resize?.scalePercent !== undefined) {
     const factor = params.resize.scalePercent / 100;
-    const width = Math.max(1, Math.round(orientedW * factor));
-    const height = Math.max(1, Math.round(orientedH * factor));
-    if (width * height > maxInputPixels) {
+    estW = Math.max(1, Math.round(orientedW * factor));
+    estH = Math.max(1, Math.round(orientedH * factor));
+    if (estW * estH > maxInputPixels) {
       throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Target resize dimensions exceed maximum pixel limit');
     }
-    base = base.resize({ width, height, fit: 'fill', withoutEnlargement: false });
+    if (targetFormat === 'ico' && !opts.icoSizes?.length && (estW > 256 || estH > 256)) {
+      const cap = Math.min(256 / estW, 256 / estH);
+      estW = Math.max(1, Math.round(estW * cap));
+      estH = Math.max(1, Math.round(estH * cap));
+    }
+    base = base.resize({ width: estW, height: estH, fit: 'fill', withoutEnlargement: false });
     pipelineSteps.push('resize');
   } else if (hasPixelResize) {
     const rw = params.resize?.width;
@@ -350,8 +589,6 @@ export async function processImageBuffer(
     const fit = params.resize?.fit ?? 'inside';
     const noUpscale = params.resize?.withoutEnlargement ?? true;
 
-    let estW = orientedW;
-    let estH = orientedH;
     if (rw !== undefined && rh !== undefined) {
       if (fit === 'inside' || fit === 'outside') {
         const rawRatio = fit === 'inside' ? Math.min(rw / orientedW, rh / orientedH) : Math.max(rw / orientedW, rh / orientedH);
@@ -376,28 +613,25 @@ export async function processImageBuffer(
       throw new DecodeError(400, 'PIXEL_LIMIT_EXCEEDED', 'Target resize dimensions exceed maximum pixel limit');
     }
 
-    base = base.resize({
-      width: rw,
-      height: rh,
-      fit,
-      withoutEnlargement: noUpscale,
-    });
+    if (targetFormat === 'ico' && !opts.icoSizes?.length && (estW > 256 || estH > 256)) {
+      const cap = Math.min(256 / estW, 256 / estH);
+      base = base.resize({
+        width: Math.max(1, Math.round(estW * cap)),
+        height: Math.max(1, Math.round(estH * cap)),
+        fit,
+        withoutEnlargement: noUpscale,
+      });
+    } else {
+      base = base.resize({ width: rw, height: rh, fit, withoutEnlargement: noUpscale });
+    }
+    pipelineSteps.push('resize');
+  } else if (targetFormat === 'ico' && !opts.icoSizes?.length && (orientedW > 256 || orientedH > 256)) {
+    base = base.resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true });
     pipelineSteps.push('resize');
   }
 
   if (!stripMetadata) {
     base = base.keepMetadata();
-  }
-
-  let targetFormat: ConcreteFormat;
-  if (requestedFormat === 'auto') {
-    if (mode === 'manual') {
-      targetFormat = isEncodableFormat(decoded.detectedFormat) ? decoded.detectedFormat : 'webp';
-    } else {
-      targetFormat = 'webp';
-    }
-  } else {
-    targetFormat = requestedFormat;
   }
 
   let attempt: EncodedAttempt;
@@ -441,7 +675,6 @@ export async function processImageBuffer(
 
   let sizeGuardTriggered = false;
 
-  // Size-first fallback when format === 'auto' in auto mode
   if (
     allowSizeGuard &&
     requestedFormat === 'auto' &&
@@ -503,11 +736,14 @@ export async function processImageBuffer(
     inputBuffer.length > 0
       ? Number((((inputBuffer.length - outBytes) / inputBuffer.length) * 100).toFixed(2))
       : 0;
+  const { baseName, filename } = sanitizeImageName(params.name, targetFormat);
 
   return {
     buffer: attempt.data,
     mimeType: MIME_TYPES[targetFormat],
     outputFormat: targetFormat,
+    name: baseName,
+    filename,
     width: attempt.info.width,
     height: attempt.info.height,
     hasAlpha: targetFormat !== 'jpeg' && attempt.info.channels === 4,
