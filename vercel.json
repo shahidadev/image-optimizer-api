@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/src/index.ts" },
+    { "source": "/health", "destination": "/src/index.ts" }
+  ],
+  "functions": {
+    "src/index.ts": {
+      "maxDuration": 60,
+      "includeFiles": "node_modules/{sharp,@img,@jsquash}/**"
+    }
+  }
+}

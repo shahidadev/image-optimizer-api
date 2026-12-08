@@ -1,0 +1,34 @@
+{
+  "name": "image-conv-comp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@jsquash/jxl": "^1.3.0",
+    "bmp-js": "^0.1.0",
+    "decode-ico": "^0.4.1",
+    "hono": "^5.0.0",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bmp-js": "^0.1.2",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "optionalDependencies": {
+    "@img/sharp-libvips-linux-x64": "1.3.5",
+    "@img/sharp-linux-x64": "0.35.6",
+    "@img/sharp-win32-x64": "0.35.6"
+  }
+}
