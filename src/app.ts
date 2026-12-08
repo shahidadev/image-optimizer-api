@@ -9,8 +9,9 @@ import {
 import { DecodeError } from './lib/decode.js';
 import { loadEnv, type AppConfig } from './lib/env.js';
 import { fetchRemoteImage, TransportError, type LookupAllFn } from './lib/fetch-image.js';
+import { uploadToImgbb } from './lib/imgbb.js';
 import { processImageBuffer } from './lib/pipeline.js';
-import { uploadToTmpfiles } from './lib/tmpfiles.js';
+import { uploadToWebhook } from './lib/webhook.js';
 import { DemoProcessSchema, ProcessInputSchema, type ProcessPayload } from './schemas.js';
 
 export interface CreateAppDeps {
@@ -169,8 +170,16 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       );
     }
     if (err instanceof TransportError || err instanceof DecodeError) {
+      const details = err instanceof TransportError ? err.details : undefined;
       return c.json(
-        { ok: false, error: { code: err.code, message: err.message } },
+        {
+          ok: false,
+          error: {
+            code: err.code,
+            message: err.message,
+            ...(details !== undefined ? { details } : {}),
+          },
+        },
         err.status as ContentfulStatusCode,
       );
     }
@@ -210,6 +219,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     const result = await processImageBuffer(
       inputBuffer,
       {
+        name: payload.name,
         format: payload.format,
         mode: payload.mode,
         resize: payload.resize,
@@ -221,6 +231,8 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     const outputBase = {
       format: result.outputFormat,
       mimeType: result.mimeType,
+      name: result.name,
+      filename: result.filename,
       width: result.width,
       height: result.height,
       bytes: result.buffer.length,
@@ -228,33 +240,76 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       hasAlpha: result.hasAlpha,
     };
 
-    if (payload.output === 'tmpfiles') {
-      const uploaded = await uploadToTmpfiles(
-        result.buffer,
-        `processed.${result.outputFormat}`,
-        result.mimeType,
-        payload.expireSeconds ?? config.tmpfilesDefaultExpire,
-        deps.fetchFn,
-      );
+    const applied = {
+      mode: payload.mode,
+      pipeline: result.pipeline,
+      sizeGuardTriggered: result.sizeGuardTriggered,
+      ...(result.targetSizeReached !== undefined
+        ? { targetSizeReached: result.targetSizeReached }
+        : {}),
+      params: result.appliedParams,
+    };
+
+    if (payload.output === 'imgbb') {
+      const apiKey = payload.imgbb?.apiKey?.trim() || config.imgbbApiKey;
+      if (!apiKey) {
+        throw new ApiHttpError(503, 'IMGBB_NOT_CONFIGURED', 'imgBB API key is not configured');
+      }
+      const imgbbRes = await uploadToImgbb({
+        buffer: result.buffer,
+        filename: result.filename,
+        name: result.name,
+        mimeType: result.mimeType,
+        apiKey,
+        expiration: payload.imgbb?.expiration ?? config.imgbbDefaultExpiration,
+        fetchFn: deps.fetchFn,
+      });
+      const data = imgbbRes.data as {
+        url?: string;
+        display_url?: string;
+        url_viewer?: string;
+        delete_url?: string;
+      };
       return {
         ok: true,
         input: result.input,
         output: {
-          type: 'tmpfiles' as const,
+          type: 'imgbb' as const,
           ...outputBase,
-          url: uploaded.url,
-          directUrl: uploaded.directUrl,
-          expiresInSeconds: uploaded.expiresInSeconds,
+          ...(typeof data.url === 'string' ? { url: data.url } : {}),
+          ...(typeof data.display_url === 'string' ? { displayUrl: data.display_url } : {}),
+          ...(typeof data.url_viewer === 'string' ? { viewerUrl: data.url_viewer } : {}),
+          ...(typeof data.delete_url === 'string' ? { deleteUrl: data.delete_url } : {}),
+          imgbb: imgbbRes,
         },
-        applied: {
-          mode: payload.mode,
-          pipeline: result.pipeline,
-          sizeGuardTriggered: result.sizeGuardTriggered,
-          ...(result.targetSizeReached !== undefined
-            ? { targetSizeReached: result.targetSizeReached }
-            : {}),
-          params: result.appliedParams,
+        applied,
+      };
+    }
+
+    if (payload.output === 'webhook') {
+      const webhookRes = await uploadToWebhook({
+        target: payload.webhook!,
+        image: {
+          buffer: result.buffer,
+          filename: result.filename,
+          name: result.name,
+          format: result.outputFormat,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
         },
+        lookupFn: deps.lookupFn,
+        fetchFn: deps.fetchFn,
+      });
+      return {
+        ok: true,
+        input: result.input,
+        output: {
+          type: 'webhook' as const,
+          ...outputBase,
+          webhook: webhookRes,
+        },
+        applied,
       };
     }
 
@@ -268,15 +323,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
         base64,
         ...(payload.includeDataUri ? { dataUri: `data:${result.mimeType};base64,${base64}` } : {}),
       },
-      applied: {
-        mode: payload.mode,
-        pipeline: result.pipeline,
-        sizeGuardTriggered: result.sizeGuardTriggered,
-        ...(result.targetSizeReached !== undefined
-          ? { targetSizeReached: result.targetSizeReached }
-          : {}),
-        params: result.appliedParams,
-      },
+      applied,
     };
   }
 

@@ -37,6 +37,7 @@ const OptionsSchema = z
     smartSubsample: z.boolean().optional(),
     webpPreset: z.enum(['default', 'photo', 'picture', 'drawing', 'icon', 'text']).optional(),
     tiffCompression: z.enum(['lzw', 'deflate', 'jpeg', 'webp']).optional(),
+    icoSizes: z.array(z.number().int().min(1).max(256)).min(1).max(6).optional(),
     stripMetadata: z.boolean().optional(),
     autoOrient: z.boolean().optional(),
     background: z
@@ -49,20 +50,60 @@ const OptionsSchema = z
   })
   .strict();
 
+const ImgbbSchema = z
+  .object({
+    apiKey: z.string().trim().min(1).max(256).optional(),
+    expiration: z.number().int().min(60).max(15_552_000).optional(),
+  })
+  .strict();
+
+const WebhookSchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+    method: z.enum(['POST', 'PUT']).optional(),
+    payloadFormat: z.enum(['multipart', 'binary', 'json']).optional().default('multipart'),
+    fileFieldName: z.string().trim().min(1).max(64).optional(),
+    extraFields: z
+      .record(z.string().min(1).max(64), z.string().max(4096))
+      .refine((rec) => Object.keys(rec).length <= 20, 'Maximum 20 extraFields allowed')
+      .optional(),
+    headers: z
+      .record(z.string().min(1).max(128), z.string().max(4096))
+      .refine((rec) => Object.keys(rec).length <= 30, 'Maximum 30 headers allowed')
+      .optional(),
+    cookie: z.string().max(4096).optional(),
+    timeoutMs: z.number().int().min(1000).max(30_000).optional(),
+  })
+  .strict();
+
 const BaseProcessFields = {
   base64: z.string().min(1).optional(),
   url: z.string().trim().min(1).max(2048).optional(),
-  output: z.enum(['base64', 'tmpfiles']).optional().default('base64'),
-  expireSeconds: z.number().int().min(60).max(172800).optional(),
+  name: z.string().trim().min(1).max(128).optional(),
+  output: z.enum(['base64', 'imgbb', 'webhook']).optional().default('base64'),
   includeDataUri: z.boolean().optional().default(false),
-  format: z.enum(['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff']).optional().default('auto'),
+  format: z
+    .enum(['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff', 'ico', 'jxl'])
+    .optional()
+    .default('auto'),
   mode: z.enum(['auto', 'manual']).optional().default('auto'),
   resize: ResizeSchema.optional(),
   options: OptionsSchema.optional(),
+  imgbb: ImgbbSchema.optional(),
+  webhook: WebhookSchema.optional(),
 };
 
-function validateInputSource(
-  val: { base64?: string; url?: string },
+function validateProcessCrossFields(
+  val: {
+    base64?: string;
+    url?: string;
+    output?: 'base64' | 'imgbb' | 'webhook';
+    format?: string;
+    resize?: { scalePercent?: number; width?: number; height?: number };
+    options?: { icoSizes?: number[] };
+    imgbb?: unknown;
+    webhook?: unknown;
+  },
   ctx: z.RefinementCtx,
 ): void {
   const hasBase64 = val.base64 !== undefined && val.base64.trim().length > 0;
@@ -74,12 +115,56 @@ function validateInputSource(
       path: [hasBase64 && hasUrl ? 'url' : 'base64'],
     });
   }
+
+  if (val.output === 'webhook' && !val.webhook) {
+    ctx.addIssue({
+      code: 'custom',
+      message: "webhook configuration is required when output is 'webhook'",
+      path: ['webhook'],
+    });
+  }
+  if (val.output !== 'webhook' && val.webhook !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: "webhook is only valid when output is 'webhook'",
+      path: ['webhook'],
+    });
+  }
+  if (val.output !== 'imgbb' && val.imgbb !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: "imgbb is only valid when output is 'imgbb'",
+      path: ['imgbb'],
+    });
+  }
+
+  if (val.options?.icoSizes !== undefined) {
+    if (val.format !== 'ico') {
+      ctx.addIssue({
+        code: 'custom',
+        message: "options.icoSizes is only valid when format is 'ico'",
+        path: ['options', 'icoSizes'],
+      });
+    }
+    if (
+      val.resize &&
+      (val.resize.scalePercent !== undefined ||
+        val.resize.width !== undefined ||
+        val.resize.height !== undefined)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'options.icoSizes cannot be combined with resize',
+        path: ['options', 'icoSizes'],
+      });
+    }
+  }
 }
 
 export const ProcessInputSchema = z
   .object(BaseProcessFields)
   .strict()
-  .superRefine(validateInputSource);
+  .superRefine(validateProcessCrossFields);
 
 export const DemoProcessSchema = z
   .object({
@@ -93,7 +178,7 @@ export const DemoProcessSchema = z
       .strict(),
   })
   .strict()
-  .superRefine(validateInputSource);
+  .superRefine(validateProcessCrossFields);
 
 export type ProcessPayload = z.infer<typeof ProcessInputSchema>;
 export type DemoProcessPayload = z.infer<typeof DemoProcessSchema>;

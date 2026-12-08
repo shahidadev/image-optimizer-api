@@ -18,7 +18,7 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxImageBytes: 2_000_000,
     demoMaxImageBytes: 200,
     maxInputPixels: 10_000_000,
-    tmpfilesDefaultExpire: 3600,
+    imgbbApiKey: 'test-imgbb-key',
     ...overrides,
   };
 }
@@ -154,23 +154,48 @@ describe('HTTP API', () => {
     expect(json.output.dataUri).toBeUndefined();
   });
 
-  it('supports url input and tmpfiles output end-to-end', async () => {
+  it('supports direct url input (no /dl/ rewrite) and imgbb output returning official imgbb payload verbatim', async () => {
     const png = await sharp({
       create: { width: 24, height: 24, channels: 3, background: { r: 200, g: 50, b: 50 } },
     })
       .png()
       .toBuffer();
 
-    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+    const officialImgbb = {
+      data: {
+        id: 'abc123',
+        title: 'banner',
+        url_viewer: 'https://ibb.co/abc123',
+        url: 'https://i.ibb.co/xyz/banner.avif',
+        display_url: 'https://i.ibb.co/disp/banner.avif',
+        width: '24',
+        height: '24',
+        size: '500',
+        time: '1700000000',
+        expiration: '1200',
+        image: { filename: 'banner.avif', name: 'banner', mime: 'image/avif', extension: 'avif', url: 'https://i.ibb.co/xyz/banner.avif' },
+        thumb: { filename: 'banner.avif', name: 'banner', mime: 'image/avif', extension: 'avif', url: 'https://i.ibb.co/t/banner.avif' },
+        medium: { filename: 'banner.avif', name: 'banner', mime: 'image/avif', extension: 'avif', url: 'https://i.ibb.co/m/banner.avif' },
+        delete_url: 'https://ibb.co/abc123/del',
+      },
+      success: true,
+      status: 200,
+    };
+
+    const fetchFn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const target = String(input);
-      if (target === 'https://tmpfiles.org/dl/100/in.png') {
+      if (target === 'https://cdn.example.com/100/in.png') {
         return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
       }
-      if (target === 'https://tmpfiles.org/api/v1/upload') {
-        return new Response(
-          JSON.stringify({ status: 'success', data: { url: 'https://tmpfiles.org/200/out.avif' } }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
+      if (target === 'https://api.imgbb.com/1/upload') {
+        const form = init?.body as FormData;
+        expect(form.get('key')).toBe('test-imgbb-key');
+        expect(form.get('name')).toBe('banner');
+        expect(form.get('expiration')).toBe('1200');
+        return new Response(JSON.stringify(officialImgbb), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       }
       throw new Error(`Unexpected fetch URL: ${target}`);
     });
@@ -185,22 +210,130 @@ describe('HTTP API', () => {
       method: 'POST',
       headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
       body: JSON.stringify({
-        url: 'https://tmpfiles.org/100/in.png',
+        url: 'https://cdn.example.com/100/in.png',
+        name: '../banner.png',
         format: 'avif',
-        output: 'tmpfiles',
-        expireSeconds: 1200,
+        output: 'imgbb',
+        imgbb: { expiration: 1200 },
       }),
     });
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      output: { type: string; url: string; directUrl: string; expiresInSeconds: number; format: string };
+      output: {
+        type: string;
+        name: string;
+        filename: string;
+        url: string;
+        displayUrl: string;
+        viewerUrl: string;
+        deleteUrl: string;
+        imgbb: typeof officialImgbb;
+      };
     };
-    expect(body.output.type).toBe('tmpfiles');
-    expect(body.output.format).toBe('avif');
-    expect(body.output.url).toBe('https://tmpfiles.org/200/out.avif');
-    expect(body.output.directUrl).toBe('https://tmpfiles.org/dl/200/out.avif');
-    expect(body.output.expiresInSeconds).toBe(1200);
+    expect(body.output.type).toBe('imgbb');
+    expect(body.output.name).toBe('banner');
+    expect(body.output.filename).toBe('banner.avif');
+    expect(body.output.url).toBe('https://i.ibb.co/xyz/banner.avif');
+    expect(body.output.imgbb).toEqual(officialImgbb);
+
+    const noKeyApp = createApp({ config: makeTestConfig({ imgbbApiKey: undefined }) });
+    const res503 = await noKeyApp.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: png.toString('base64'), output: 'imgbb' }),
+    });
+    expect(res503.status).toBe(503);
+  });
+
+  it('supports webhook uploads, ico/jxl outputs, name sanitization, and full /api/demo/process parity', async () => {
+    const png = await sharp({
+      create: { width: 16, height: 16, channels: 4, background: { r: 10, g: 160, b: 90, alpha: 0.5 } },
+    })
+      .png()
+      .toBuffer();
+
+    const fetchFn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const target = String(input);
+      if (target === 'https://hooks.example.com/upload') {
+        const headers = init?.headers as Record<string, string>;
+        expect(headers['Cookie']).toBe('sid=demo123');
+        expect(headers['x-token']).toBe('abc');
+        return new Response(JSON.stringify({ received: true }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target === 'https://api.imgbb.com/1/upload') {
+        return new Response(
+          JSON.stringify({
+            data: { id: 'd1', url: 'https://i.ibb.co/d1/icon.ico', display_url: 'https://i.ibb.co/d1/icon.ico', url_viewer: 'https://ibb.co/d1', delete_url: 'https://ibb.co/d1/del' },
+            success: true,
+            status: 200,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${target}`);
+    });
+
+    const app = createApp({
+      config: makeTestConfig({ demoMaxImageBytes: 50_000 }),
+      lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const missingWebhook = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: png.toString('base64'), output: 'webhook' }),
+    });
+    expect(missingWebhook.status).toBe(400);
+
+    const whRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: png.toString('base64'),
+        name: '../hero banner.png',
+        format: 'jxl',
+        output: 'webhook',
+        webhook: {
+          url: 'https://hooks.example.com/upload',
+          headers: { 'x-token': 'abc' },
+          cookie: 'sid=demo123',
+        },
+      }),
+    });
+    expect(whRes.status).toBe(200);
+    const whJson = (await whRes.json()) as {
+      output: { type: string; name: string; filename: string; format: string; webhook: { status: number; body: unknown } };
+    };
+    expect(whJson.output.type).toBe('webhook');
+    expect(whJson.output.name).toBe('hero-banner');
+    expect(whJson.output.filename).toBe('hero-banner.jxl');
+    expect(whJson.output.webhook.status).toBe(201);
+    expect(whJson.output.webhook.body).toEqual({ received: true });
+
+    // Demo parity for ico + imgbb
+    const ch = (await (await app.request('/api/demo/challenge')).json()) as { token: string; svgDataUri: string };
+    const demoIcoImgbb = await app.request('/api/demo/process', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: png.toString('base64'),
+        name: 'site-favicon',
+        format: 'ico',
+        options: { icoSizes: [16, 32] },
+        output: 'imgbb',
+        challenge: { token: ch.token, answer: solveSvg(ch.svgDataUri), honeypot: '' },
+      }),
+    });
+    expect(demoIcoImgbb.status).toBe(200);
+    const demoBody = (await demoIcoImgbb.json()) as { output: { format: string; filename: string; type: string } };
+    expect(demoBody.output.format).toBe('ico');
+    expect(demoBody.output.filename).toBe('site-favicon.ico');
+    expect(demoBody.output.type).toBe('imgbb');
   });
 
   it('protects /api/demo/process with challenge, blocks replay/wrong answer, and enforces demoMaxImageBytes', async () => {
@@ -356,8 +489,12 @@ describe('HTTP API', () => {
 
     execFileSync(process.execPath, ['--input-type=module', '-e', `
       import { decodeToSharp } from './dist/lib/decode.js';
+      import { processImageBuffer } from './dist/lib/pipeline.js';
       const out = await decodeToSharp(Buffer.from('${jxlB64}', 'base64'), 100000);
       if (out.width !== 8 || out.height !== 8) process.exit(2);
+      const jxlOut = await processImageBuffer(Buffer.from('${png.toString('base64')}', 'base64'), { format: 'jxl' }, 100000);
+      const icoOut = await processImageBuffer(Buffer.from('${png.toString('base64')}', 'base64'), { format: 'ico', options: { icoSizes: [16] } }, 100000);
+      if (jxlOut.outputFormat !== 'jxl' || icoOut.outputFormat !== 'ico') process.exit(3);
     `]);
   });
 });
