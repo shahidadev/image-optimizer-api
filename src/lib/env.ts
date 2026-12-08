@@ -9,7 +9,8 @@ export interface AppConfig {
   maxImageBytes: number;
   demoMaxImageBytes: number;
   maxInputPixels: number;
-  tmpfilesDefaultExpire: number;
+  imgbbApiKey?: string;
+  imgbbDefaultExpiration?: number;
 }
 
 function parseCsv(value: string | undefined): string[] {
@@ -52,8 +53,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     challengeSecret = randomBytes(32).toString('hex');
   }
 
-  const rawExpire = parsePositiveInt(source.TMPFILES_DEFAULT_EXPIRE, 3600, 'TMPFILES_DEFAULT_EXPIRE');
-  const tmpfilesDefaultExpire = Math.min(172800, Math.max(60, rawExpire));
+  const imgbbApiKey = source.IMGBB_API_KEY?.trim() || undefined;
+  let imgbbDefaultExpiration: number | undefined;
+  if (source.IMGBB_DEFAULT_EXPIRATION !== undefined && source.IMGBB_DEFAULT_EXPIRATION.trim() !== '') {
+    const rawExp = parsePositiveInt(source.IMGBB_DEFAULT_EXPIRATION, 3600, 'IMGBB_DEFAULT_EXPIRATION');
+    imgbbDefaultExpiration = Math.min(15_552_000, Math.max(60, rawExp));
+  }
 
   return {
     nodeEnv,
@@ -64,6 +69,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     maxImageBytes: parsePositiveInt(source.MAX_IMAGE_BYTES, 26_214_400, 'MAX_IMAGE_BYTES'),
     demoMaxImageBytes: parsePositiveInt(source.DEMO_MAX_IMAGE_BYTES, 10_485_760, 'DEMO_MAX_IMAGE_BYTES'),
     maxInputPixels: parsePositiveInt(source.MAX_INPUT_PIXELS, 64_000_000, 'MAX_INPUT_PIXELS'),
-    tmpfilesDefaultExpire,
+    ...(imgbbApiKey ? { imgbbApiKey } : {}),
+    ...(imgbbDefaultExpiration !== undefined ? { imgbbDefaultExpiration } : {}),
   };
 }

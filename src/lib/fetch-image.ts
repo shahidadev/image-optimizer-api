@@ -9,6 +9,7 @@ export class TransportError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly details?: unknown,
   ) {
     super(message);
     this.name = 'TransportError';
@@ -25,31 +26,34 @@ export type LookupAllFn = (
   options: { all: true },
 ) => Promise<LookupRecord[]>;
 
+export interface PublicRequestOptions {
+  method?: 'GET' | 'POST' | 'PUT';
+  headers?: Record<string, string>;
+  body?: Buffer;
+  maxResponseBytes: number;
+  abortOnOverflow?: boolean;
+  timeoutMs?: number;
+  allowRedirects?: boolean;
+  maxRedirects?: number;
+  lookupFn?: LookupAllFn;
+  fetchFn?: typeof fetch;
+}
+
+export interface PublicResponseResult {
+  status: number;
+  ok: boolean;
+  finalUrl: string;
+  headers: Headers;
+  buffer: Buffer;
+  truncated: boolean;
+}
+
 export interface FetchRemoteImageOptions {
   maxBytes: number;
   timeoutMs?: number;
   maxRedirects?: number;
   lookupFn?: LookupAllFn;
   fetchFn?: typeof fetch;
-}
-
-export function normalizeTmpfilesUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    if (host === 'tmpfiles.org' || host === 'www.tmpfiles.org') {
-      const path = parsed.pathname;
-      if (!path.startsWith('/dl/') && !path.startsWith('/api/')) {
-        const match = path.match(/^\/([^/]+)\/([^/]+)$/);
-        if (match) {
-          return `https://tmpfiles.org/dl/${match[1]}/${match[2]}${parsed.search}`;
-        }
-      }
-    }
-  } catch {
-    return rawUrl;
-  }
-  return rawUrl;
 }
 
 function ipv4ToInt(ip: string): number {
@@ -63,19 +67,19 @@ function isPublicIpv4(ip: string): boolean {
   const second = (n >>> 16) & 0xff;
   const third = (n >>> 8) & 0xff;
 
-  if (first === 0) return false; // 0.0.0.0/8
-  if (first === 10) return false; // 10.0.0.0/8
-  if (first === 100 && second >= 64 && second <= 127) return false; // 100.64.0.0/10 CGNAT
-  if (first === 127) return false; // 127.0.0.0/8 loopback
-  if (first === 169 && second === 254) return false; // 169.254.0.0/16 link-local/metadata
-  if (first === 172 && second >= 16 && second <= 31) return false; // 172.16.0.0/12
-  if (first === 192 && second === 0 && third === 0) return false; // 192.0.0.0/24
-  if (first === 192 && second === 0 && third === 2) return false; // 192.0.2.0/24 TEST-NET-1
-  if (first === 192 && second === 168) return false; // 192.168.0.0/16
-  if (first === 198 && (second === 18 || second === 19)) return false; // 198.18.0.0/15
-  if (first === 198 && second === 51 && third === 100) return false; // 198.51.100.0/24 TEST-NET-2
-  if (first === 203 && second === 0 && third === 113) return false; // 203.0.113.0/24 TEST-NET-3
-  if (first >= 224) return false; // multicast & reserved 224.0.0.0/4+
+  if (first === 0) return false;
+  if (first === 10) return false;
+  if (first === 100 && second >= 64 && second <= 127) return false;
+  if (first === 127) return false;
+  if (first === 169 && second === 254) return false;
+  if (first === 172 && second >= 16 && second <= 31) return false;
+  if (first === 192 && second === 0 && third === 0) return false;
+  if (first === 192 && second === 0 && third === 2) return false;
+  if (first === 192 && second === 168) return false;
+  if (first === 198 && (second === 18 || second === 19)) return false;
+  if (first === 198 && second === 51 && third === 100) return false;
+  if (first === 203 && second === 0 && third === 113) return false;
+  if (first >= 224) return false;
   return true;
 }
 
@@ -119,11 +123,9 @@ function isPublicIpv6(ip: string): boolean {
   const groups = parseIpv6Groups(ip);
   if (!groups) return false;
 
-  const allZero = groups.every((g) => g === 0);
-  if (allZero) return false; // ::
-  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false; // ::1
+  if (groups.every((g) => g === 0)) return false;
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false;
 
-  // IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96), or NAT64 (64:ff9b::/96)
   const isV4Mapped =
     groups.slice(0, 5).every((g) => g === 0) && (groups[5] === 0xffff || groups[5] === 0);
   const isNat64 = groups[0] === 0x0064 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0);
@@ -132,10 +134,10 @@ function isPublicIpv6(ip: string): boolean {
     return isPublicIpv4(v4);
   }
 
-  if ((groups[0] & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
-  if ((groups[0] & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
-  if ((groups[0] & 0xff00) === 0xff00) return false; // ff00::/8 multicast
-  if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false; // 2001:db8::/32 docs
+  if ((groups[0] & 0xfe00) === 0xfc00) return false;
+  if ((groups[0] & 0xffc0) === 0xfe80) return false;
+  if ((groups[0] & 0xff00) === 0xff00) return false;
+  if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false;
   return true;
 }
 
@@ -160,11 +162,11 @@ async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): 
   try {
     records = await lookupFn(cleanHost, { all: true });
   } catch {
-    throw new TransportError(400, 'DNS_LOOKUP_FAILED', 'Could not resolve remote image host');
+    throw new TransportError(400, 'DNS_LOOKUP_FAILED', 'Could not resolve remote host');
   }
 
   if (!records || records.length === 0) {
-    throw new TransportError(400, 'DNS_LOOKUP_FAILED', 'Remote image host resolved to no addresses');
+    throw new TransportError(400, 'DNS_LOOKUP_FAILED', 'Remote host resolved to no addresses');
   }
 
   for (const rec of records) {
@@ -179,6 +181,7 @@ async function resolveAndValidateHost(hostname: string, lookupFn: LookupAllFn): 
 function pinnedNodeFetch(
   url: URL,
   pinnedRecords: LookupRecord[],
+  opts: { method: 'GET' | 'POST' | 'PUT'; headers?: Record<string, string>; body?: Buffer },
   signal: AbortSignal,
 ): Promise<Response> {
   const primary = pinnedRecords[0];
@@ -196,16 +199,21 @@ function pinnedNodeFetch(
       resolve(new Response(body, { status, headers }));
     };
 
+    const reqHeaders: Record<string, string> = {
+      'User-Agent': 'image-conv-comp/1.0',
+      ...(opts.headers ?? {}),
+    };
+    if (opts.body !== undefined && reqHeaders['Content-Length'] === undefined && reqHeaders['content-length'] === undefined) {
+      reqHeaders['Content-Length'] = String(opts.body.length);
+    }
+
     const reqOptions: https.RequestOptions = {
       protocol: url.protocol,
       hostname: url.hostname.replace(/^\[|\]$/g, ''),
       port: url.port ? Number(url.port) : undefined,
       path: `${url.pathname}${url.search}`,
-      method: 'GET',
-      headers: {
-        'User-Agent': 'image-conv-comp/1.0',
-        Accept: 'image/*,*/*;q=0.8',
-      },
+      method: opts.method,
+      headers: reqHeaders,
       lookup: ((
         _hostname: string,
         options: { all?: boolean },
@@ -225,7 +233,7 @@ function pinnedNodeFetch(
         : http.request(reqOptions, onResponse);
 
     const onAbort = () => {
-      req.destroy(new TransportError(504, 'FETCH_TIMEOUT', 'Remote image fetch timed out'));
+      req.destroy(new TransportError(504, 'FETCH_TIMEOUT', 'Remote request timed out'));
     };
 
     if (signal.aborted) {
@@ -241,57 +249,84 @@ function pinnedNodeFetch(
     req.on('close', () => {
       signal.removeEventListener('abort', onAbort);
     });
-    req.end();
+
+    if (opts.body !== undefined) {
+      req.end(opts.body);
+    } else {
+      req.end();
+    }
   });
 }
 
-async function readStreamWithLimit(res: Response, maxBytes: number): Promise<Buffer> {
-  const clHeader = res.headers.get('content-length');
-  if (clHeader) {
-    const declared = Number(clHeader);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      await res.body?.cancel();
-      throw new TransportError(413, 'PAYLOAD_TOO_LARGE', `Remote image exceeds max size of ${maxBytes} bytes`);
+async function readStreamCapped(
+  res: Response,
+  maxBytes: number,
+  abortOnOverflow: boolean,
+): Promise<{ buffer: Buffer; truncated: boolean }> {
+  if (abortOnOverflow) {
+    const clHeader = res.headers.get('content-length');
+    if (clHeader) {
+      const declared = Number(clHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await res.body?.cancel();
+        throw new TransportError(413, 'PAYLOAD_TOO_LARGE', `Remote payload exceeds max size of ${maxBytes} bytes`);
+      }
     }
   }
 
   if (!res.body) {
-    return Buffer.alloc(0);
+    return { buffer: Buffer.alloc(0), truncated: false };
   }
 
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let truncated = false;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
+
+      if (total + value.byteLength > maxBytes) {
+        if (abortOnOverflow) {
+          await reader.cancel();
+          throw new TransportError(413, 'PAYLOAD_TOO_LARGE', `Remote payload exceeds max size of ${maxBytes} bytes`);
+        }
+        const remaining = maxBytes - total;
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining));
+          total += remaining;
+        }
+        truncated = true;
         await reader.cancel();
-        throw new TransportError(413, 'PAYLOAD_TOO_LARGE', `Remote image exceeds max size of ${maxBytes} bytes`);
+        break;
       }
+
       chunks.push(value);
+      total += value.byteLength;
     }
   } finally {
     reader.releaseLock();
   }
 
-  return Buffer.concat(chunks, total);
+  return { buffer: Buffer.concat(chunks, total), truncated };
 }
 
-export async function fetchRemoteImage(
+export async function requestPublicUrl(
   rawUrl: string,
-  opts: FetchRemoteImageOptions,
-): Promise<{ buffer: Buffer; finalUrl: string; contentType: string | null }> {
+  opts: PublicRequestOptions,
+): Promise<PublicResponseResult> {
+  const method = opts.method ?? 'GET';
   const timeoutMs = opts.timeoutMs ?? 10_000;
-  const maxRedirects = opts.maxRedirects ?? 3;
+  const allowRedirects = opts.allowRedirects ?? false;
+  const maxRedirects = allowRedirects ? (opts.maxRedirects ?? 3) : 0;
+  const abortOnOverflow = opts.abortOnOverflow ?? false;
   const lookupFn: LookupAllFn =
     opts.lookupFn ?? ((host, options) => dnsLookup(host, options));
 
-  let currentUrl = normalizeTmpfilesUrl(rawUrl.trim());
+  let currentUrl = rawUrl.trim();
   const signal = AbortSignal.timeout(timeoutMs);
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -299,7 +334,7 @@ export async function fetchRemoteImage(
     try {
       parsed = new URL(currentUrl);
     } catch {
-      throw new TransportError(400, 'INVALID_URL', 'Invalid image URL');
+      throw new TransportError(400, 'INVALID_URL', 'Invalid URL');
     }
 
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -307,22 +342,42 @@ export async function fetchRemoteImage(
     }
 
     if (parsed.username || parsed.password) {
-      throw new TransportError(400, 'INVALID_URL', 'Credentials inside image URL are not allowed');
+      throw new TransportError(400, 'INVALID_URL', 'Credentials inside URL are not allowed');
     }
 
     const pinned = await resolveAndValidateHost(parsed.hostname, lookupFn);
 
     let res: Response;
     try {
-      res = opts.fetchFn
-        ? await opts.fetchFn(currentUrl, { redirect: 'manual', signal })
-        : await pinnedNodeFetch(parsed, pinned, signal);
+      if (opts.fetchFn) {
+        const bodyInit = opts.body ? new Uint8Array(opts.body) : undefined;
+        res = await opts.fetchFn(currentUrl, {
+          method,
+          headers: opts.headers,
+          body: bodyInit,
+          redirect: 'manual',
+          signal,
+        });
+      } else {
+        res = await pinnedNodeFetch(parsed, pinned, { method, headers: opts.headers, body: opts.body }, signal);
+      }
     } catch (err) {
       if (err instanceof TransportError) throw err;
-      throw new TransportError(502, 'FETCH_FAILED', 'Failed to fetch remote image');
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        throw new TransportError(504, 'FETCH_TIMEOUT', 'Remote request timed out');
+      }
+      throw new TransportError(502, 'FETCH_FAILED', 'Failed to communicate with remote host');
     }
 
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
+      if (!allowRedirects) {
+        throw new TransportError(
+          502,
+          'WEBHOOK_REDIRECT_BLOCKED',
+          'Redirects are not allowed on custom endpoint uploads',
+        );
+      }
       const location = res.headers.get('location');
       if (!location) {
         throw new TransportError(502, 'FETCH_FAILED', 'Redirect response missing Location header');
@@ -330,41 +385,65 @@ export async function fetchRemoteImage(
       if (hop === maxRedirects) {
         throw new TransportError(400, 'TOO_MANY_REDIRECTS', 'Too many HTTP redirects while fetching image');
       }
-      let nextUrl: string;
       try {
-        nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = new URL(location, currentUrl).toString();
       } catch {
         throw new TransportError(502, 'FETCH_FAILED', 'Upstream returned malformed redirect Location');
       }
-      currentUrl = normalizeTmpfilesUrl(nextUrl);
       continue;
     }
 
-    if (!res.ok) {
-      await res.body?.cancel();
-      throw new TransportError(502, 'UPSTREAM_ERROR', `Remote server returned HTTP ${res.status}`);
-    }
-
-    let buffer: Buffer;
+    let readResult: { buffer: Buffer; truncated: boolean };
     try {
-      buffer = await readStreamWithLimit(res, opts.maxBytes);
+      readResult = await readStreamCapped(res, opts.maxResponseBytes, abortOnOverflow);
     } catch (err) {
       if (err instanceof TransportError) throw err;
       if (err instanceof Error && err.name === 'TimeoutError') {
-        throw new TransportError(504, 'FETCH_TIMEOUT', 'Remote image fetch timed out');
+        throw new TransportError(504, 'FETCH_TIMEOUT', 'Remote request timed out');
       }
-      throw new TransportError(502, 'FETCH_FAILED', 'Failed while reading remote image stream');
-    }
-    if (buffer.length === 0) {
-      throw new TransportError(400, 'EMPTY_IMAGE', 'Remote URL returned an empty body');
+      throw new TransportError(502, 'FETCH_FAILED', 'Failed while reading remote response stream');
     }
 
     return {
-      buffer,
+      status: res.status,
+      ok: res.ok,
       finalUrl: currentUrl,
-      contentType: res.headers.get('content-type'),
+      headers: res.headers,
+      buffer: readResult.buffer,
+      truncated: readResult.truncated,
     };
   }
 
   throw new TransportError(400, 'TOO_MANY_REDIRECTS', 'Too many HTTP redirects while fetching image');
+}
+
+export async function fetchRemoteImage(
+  rawUrl: string,
+  opts: FetchRemoteImageOptions,
+): Promise<{ buffer: Buffer; finalUrl: string; contentType: string | null }> {
+  const res = await requestPublicUrl(rawUrl, {
+    method: 'GET',
+    headers: { Accept: 'image/*,*/*;q=0.8' },
+    maxResponseBytes: opts.maxBytes,
+    abortOnOverflow: true,
+    timeoutMs: opts.timeoutMs ?? 10_000,
+    allowRedirects: true,
+    maxRedirects: opts.maxRedirects ?? 3,
+    lookupFn: opts.lookupFn,
+    fetchFn: opts.fetchFn,
+  });
+
+  if (!res.ok) {
+    throw new TransportError(502, 'UPSTREAM_ERROR', `Remote server returned HTTP ${res.status}`);
+  }
+
+  if (res.buffer.length === 0) {
+    throw new TransportError(400, 'EMPTY_IMAGE', 'Remote URL returned an empty body');
+  }
+
+  return {
+    buffer: res.buffer,
+    finalUrl: res.finalUrl,
+    contentType: res.headers.get('content-type'),
+  };
 }

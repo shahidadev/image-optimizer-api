@@ -2,27 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   fetchRemoteImage,
   isPublicIp,
-  normalizeTmpfilesUrl,
+  requestPublicUrl,
   TransportError,
 } from '../src/lib/fetch-image.js';
-import { uploadToTmpfiles } from '../src/lib/tmpfiles.js';
-
-describe('normalizeTmpfilesUrl', () => {
-  it('rewrites tmpfiles share links to /dl/ and leaves direct or external URLs unchanged', () => {
-    expect(normalizeTmpfilesUrl('https://tmpfiles.org/123456/photo.png')).toBe(
-      'https://tmpfiles.org/dl/123456/photo.png',
-    );
-    expect(normalizeTmpfilesUrl('http://www.tmpfiles.org/99/pic.webp')).toBe(
-      'https://tmpfiles.org/dl/99/pic.webp',
-    );
-    expect(normalizeTmpfilesUrl('https://tmpfiles.org/dl/123456/photo.png')).toBe(
-      'https://tmpfiles.org/dl/123456/photo.png',
-    );
-    expect(normalizeTmpfilesUrl('https://example.com/123/photo.png')).toBe(
-      'https://example.com/123/photo.png',
-    );
-  });
-});
 
 describe('isPublicIp', () => {
   it('blocks private, loopback, link-local, CGNAT, and mapped IPv6 addresses while allowing public IPs', () => {
@@ -52,7 +34,7 @@ describe('isPublicIp', () => {
   });
 });
 
-describe('fetchRemoteImage', () => {
+describe('fetchRemoteImage & requestPublicUrl', () => {
   const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 
   it('rejects non-http(s) schemes and embedded credentials', async () => {
@@ -127,10 +109,10 @@ describe('fetchRemoteImage', () => {
     ).rejects.toMatchObject({ status: 413, code: 'PAYLOAD_TOO_LARGE' });
   });
 
-  it('rewrites tmpfiles URL and returns fetched buffer on success', async () => {
+  it('fetches direct URLs literally without tmpfiles /dl/ rewriting', async () => {
     const payload = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
-      expect(String(input)).toBe('https://tmpfiles.org/dl/1234/test.png');
+      expect(String(input)).toBe('https://tmpfiles.org/1234/test.png');
       return new Response(payload, {
         status: 200,
         headers: { 'content-type': 'image/png' },
@@ -144,7 +126,7 @@ describe('fetchRemoteImage', () => {
     });
 
     expect(result.buffer).toEqual(payload);
-    expect(result.finalUrl).toBe('https://tmpfiles.org/dl/1234/test.png');
+    expect(result.finalUrl).toBe('https://tmpfiles.org/1234/test.png');
     expect(result.contentType).toBe('image/png');
   });
 
@@ -175,38 +157,43 @@ describe('fetchRemoteImage', () => {
       }),
     ).rejects.toMatchObject({ status: 502, code: 'FETCH_FAILED' });
   });
-});
 
-describe('uploadToTmpfiles', () => {
-  it('posts multipart form-data with clamped expire and returns url and directUrl', async () => {
-    const fetchFn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      expect(String(input)).toBe('https://tmpfiles.org/api/v1/upload');
-      expect(init?.method).toBe('POST');
-      const form = init?.body as FormData;
-      expect(form.get('expire')).toBe('172800');
-      const uploaded = form.get('file') as File;
-      expect(uploaded.name).toBe('out.webp');
-      return new Response(
-        JSON.stringify({
-          status: 'success',
-          data: { url: 'https://tmpfiles.org/778899/out.webp' },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
-    });
-
-    const res = await uploadToTmpfiles(
-      Buffer.from('webpdata'),
-      'out.webp',
-      'image/webp',
-      999999,
-      fetchFn as unknown as typeof fetch,
+  it('blocks 3xx redirects when allowRedirects is false and truncates oversized responses in requestPublicUrl', async () => {
+    const redirectFetch = vi.fn(async () =>
+      new Response(null, { status: 302, headers: { location: 'https://other.example/hook' } }),
     );
+    await expect(
+      requestPublicUrl('https://public.example/upload', {
+        method: 'POST',
+        body: Buffer.from('hello'),
+        maxResponseBytes: 1024,
+        allowRedirects: false,
+        lookupFn: publicLookup,
+        fetchFn: redirectFetch as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ status: 502, code: 'WEBHOOK_REDIRECT_BLOCKED' });
 
-    expect(res).toEqual({
-      url: 'https://tmpfiles.org/778899/out.webp',
-      directUrl: 'https://tmpfiles.org/dl/778899/out.webp',
-      expiresInSeconds: 172800,
+    const bigStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(Buffer.from('0123456789')));
+        controller.enqueue(new Uint8Array(Buffer.from('abcdefghij')));
+        controller.close();
+      },
     });
+    const postFetch = vi.fn(async () => new Response(bigStream, { status: 201 }));
+    const res = await requestPublicUrl('https://public.example/upload', {
+      method: 'POST',
+      body: Buffer.from('img'),
+      maxResponseBytes: 12,
+      allowRedirects: false,
+      lookupFn: publicLookup,
+      fetchFn: postFetch as unknown as typeof fetch,
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.ok).toBe(true);
+    expect(res.truncated).toBe(true);
+    expect(res.buffer.length).toBe(12);
+    expect(res.buffer.toString('utf8')).toBe('0123456789ab');
   });
 });
