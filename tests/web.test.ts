@@ -124,7 +124,14 @@ describe('public static pages, root docs & zero secret leakage', () => {
 
     expect(docsHtml).toContain('x-api-key');
     expect(docsHtml).toContain('Authorization: Bearer');
-    expect(docsHtml).toContain('CORS_ORIGINS');
+    expect(docsHtml).toContain('Access-Control-Allow-Origin: *');
+    expect(docsHtml).not.toContain('CORS_ORIGINS');
+    expect(readmeMd).not.toContain('CORS_ORIGINS');
+    expect(docMd).not.toContain('CORS_ORIGINS');
+    expect(readText('.env.example')).not.toContain('CORS_ORIGINS');
+    if (existsSync(join(rootDir, '.env'))) {
+      expect(readText('.env')).not.toContain('CORS_ORIGINS');
+    }
     expect(docsHtml).toContain('4.5 MB');
     expect(docsHtml).toContain('504');
     expect(docsHtml).toContain('fetch(');

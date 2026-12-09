@@ -9,7 +9,7 @@ This document provides the full engineering reference for **Image Optimizer API*
 - **HTTP App (`src/hono-app.ts`)**: Built on Hono (`src/local-server.ts` for standalone Node, `src/index.ts` for Vercel serverless).
 - **Environment & Security (`src/lib/env.ts`, `src/lib/auth.ts`)**:
   - Timing-safe API key comparison and `HumanChallengeService` live in `src/lib/auth.ts`.
-  - Strict CORS origin allowlist (`CORS_ORIGINS`, rejects wildcard `*`).
+  - Open wildcard CORS (`Access-Control-Allow-Origin: *`) across all endpoints and `OPTIONS` preflights with zero `.env` origin configuration needed.
   - Stateless HMAC-SHA256 SVG arithmetic challenge + honeypot + per-IP fixed-window rate limiter (10 attempts / 60s) + replay cache for `/api/demo/process`.
 - **SSRF-Safe HTTP Transport (`src/lib/fetch-image.ts`)**:
   - Validates protocols (`http:` / `https:` only), resolves hostnames with custom `lookupFn` support, blocks private/loopback/link-local/CGNAT/metadata IPs on initial request and redirect hops (`requestPublicUrl`), and rejects non-image HTML payloads via magic-byte format inspection.
@@ -223,7 +223,6 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
 | `NODE_ENV` | `development` | Set `"production"`. |
 | `PORT` | `3000` | Listening port. |
 | `API_KEYS` | `[]` | **Required** non-empty comma-separated secret keys. |
-| `CORS_ORIGINS` | `[]` | Explicit origin URLs (wildcard `*` throws at startup). |
 | `CHALLENGE_SECRET` | Random 32 bytes | **Required** `>= 16` char secret so multi-instance serverless challenge verification stays stateless. |
 | `MAX_IMAGE_BYTES` | `26214400` | Positive integer bytes limit for `/api/v1/process`. |
 | `DEMO_MAX_IMAGE_BYTES` | `10485760` | Positive integer bytes limit for `/api/demo/process`. |

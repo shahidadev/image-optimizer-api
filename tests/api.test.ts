@@ -15,7 +15,6 @@ function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     nodeEnv: 'test',
     port: 3000,
     apiKeys: ['valid-secret-key'],
-    corsOrigins: ['https://allowed.internal'],
     challengeSecret: 'test-challenge-secret-at-least-32-chars',
     maxImageBytes: 2_000_000,
     demoMaxImageBytes: 200,
@@ -78,10 +77,18 @@ describe('HTTP API', () => {
 
     const unknownApi = await app.request('/api/unknown-route');
     expect(unknownApi.status).toBe(404);
+    expect(unknownApi.headers.get('access-control-allow-origin')).toBe('*');
     const unknownJson = (await unknownApi.json()) as { ok: boolean; error: { code: string; message: string } };
     expect(unknownJson.ok).toBe(false);
     expect(unknownJson.error.code).toBe('NOT_FOUND');
     expect(unknownJson.error.message).toContain('/api/v1/process');
+
+    const postRoot = await app.request('/', { method: 'POST', body: '{}' });
+    expect(postRoot.status).toBe(404);
+    expect(postRoot.headers.get('access-control-allow-origin')).toBe('*');
+    const postRootJson = (await postRoot.json()) as { ok: boolean; error: { code: string; message: string } };
+    expect(postRootJson.error.code).toBe('NOT_FOUND');
+    expect(postRootJson.error.message).toContain('/api/v1/process');
   });
 
   it('rejects missing/invalid API key with 401 and empty API_KEYS config with 503', async () => {
@@ -105,21 +112,36 @@ describe('HTTP API', () => {
     expect(res503.status).toBe(503);
   });
 
-  it('enforces CORS_ORIGINS strictly on preflight and API responses', async () => {
+  it('allows unrestricted wildcard CORS across preflights, routes, and error responses from any origin', async () => {
     const app = createApp({ config: makeTestConfig() });
 
-    const okPreflight = await app.request('/api/v1/process', {
-      method: 'OPTIONS',
-      headers: { Origin: 'https://allowed.internal' },
-    });
-    expect(okPreflight.status).toBe(204);
-    expect(okPreflight.headers.get('access-control-allow-origin')).toBe('https://allowed.internal');
+    for (const path of ['/api/v1/process', '/api/demo/process', '/health', '/api']) {
+      const preflight = await app.request(path, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://web.postman.co',
+          'Access-Control-Request-Headers': 'x-api-key, authorization, content-type, postman-token',
+        },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
+      expect(preflight.headers.get('access-control-allow-methods')).toContain('POST');
+      expect(preflight.headers.get('access-control-allow-headers')).toContain('postman-token');
+    }
 
-    const badPreflight = await app.request('/api/v1/process', {
-      method: 'OPTIONS',
-      headers: { Origin: 'https://evil.example' },
+    const errRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { Origin: 'https://random-client.example' },
+      body: '{}',
     });
-    expect(badPreflight.headers.get('access-control-allow-origin')).toBeNull();
+    expect(errRes.status).toBe(401);
+    expect(errRes.headers.get('access-control-allow-origin')).toBe('*');
+
+    const healthRes = await app.request('/health', {
+      headers: { Origin: 'https://random-client.example' },
+    });
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('access-control-allow-origin')).toBe('*');
   });
 
   it('validates mutually exclusive inputs/resize, rejects oversized Content-Length, and processes base64', async () => {
@@ -179,7 +201,7 @@ describe('HTTP API', () => {
       }),
     });
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get('access-control-allow-origin')).toBe('https://allowed.internal');
+    expect(okRes.headers.get('access-control-allow-origin')).toBe('*');
     const json = (await okRes.json()) as {
       ok: boolean;
       output: { type: string; format: string; width: number; height: number; base64: string; dataUri?: string };
@@ -725,12 +747,24 @@ describe('HTTP API', () => {
       );
       expect(backslashRaw).toContain('400 Bad Request');
       expect(backslashRaw).toContain('"code":"BAD_REQUEST"');
+      expect(backslashRaw.toLowerCase()).toContain('access-control-allow-origin: *');
 
       const badHeaderRaw = await sendRaw(
         'POST /api/v1/process HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Bad : oops\r\nContent-Length: 2\r\n\r\n{}',
       );
       expect(badHeaderRaw).toContain('400 Bad Request');
       expect(badHeaderRaw).toContain('"code":"HTTP_PARSE_ERROR"');
+      expect(badHeaderRaw.toLowerCase()).toContain('access-control-allow-origin: *');
+
+      const postRootRes = await fetch(`http://127.0.0.1:${addr.port}/`, {
+        method: 'POST',
+        headers: { Origin: 'https://any.example' },
+        body: '{}',
+      });
+      expect(postRootRes.status).toBe(404);
+      expect(postRootRes.headers.get('access-control-allow-origin')).toBe('*');
+      const postRootJson = (await postRootRes.json()) as { ok: boolean; error: { code: string } };
+      expect(postRootJson.error.code).toBe('NOT_FOUND');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

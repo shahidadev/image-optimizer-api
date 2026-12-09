@@ -6,7 +6,6 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   extractBearerOrHeaderKey,
   HumanChallengeService,
-  resolveAllowedCorsOrigin,
   verifyApiKey,
 } from './lib/auth.js';
 import { DecodeError } from './lib/decode.js';
@@ -207,24 +206,20 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
   const app = deps.app ?? new Hono();
 
   app.use('*', async (c, next) => {
+    const requestedHeaders = c.req.header('access-control-request-headers')?.trim();
+    const allowHeaders =
+      requestedHeaders && /^[A-Za-z0-9!#$%&'*+\-.^_`|~,\s]{1,1024}$/.test(requestedHeaders)
+        ? requestedHeaders
+        : 'Content-Type, x-api-key, Authorization, Accept, Origin, X-Requested-With';
+
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
-    await next();
-  });
-
-  app.use('/api/v1/*', async (c, next) => {
-    const allowedOrigin = resolveAllowedCorsOrigin(c.req.header('origin'), config.corsOrigins);
-    if (allowedOrigin) {
-      c.header('Access-Control-Allow-Origin', allowedOrigin);
-      c.header('Vary', 'Origin');
-    }
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    c.header('Access-Control-Allow-Headers', allowHeaders);
+    c.header('Access-Control-Max-Age', '86400');
 
     if (c.req.method === 'OPTIONS') {
-      if (allowedOrigin) {
-        c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
-        c.header('Access-Control-Allow-Headers', 'Content-Type, x-api-key, Authorization');
-        c.header('Access-Control-Max-Age', '86400');
-      }
       return c.body(null, 204);
     }
 
@@ -275,7 +270,9 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       },
     });
   app.get('/health', healthHandler);
+  app.get('/health/', healthHandler);
   app.get('/api/health', healthHandler);
+  app.get('/api/health/', healthHandler);
 
   const apiIndexHandler = (c: Context) =>
     c.json({
@@ -561,7 +558,8 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
   app.all('/api/demo/process/', demoMethodNotAllowed);
 
   app.notFound((c) => {
-    if (c.req.path.startsWith('/api')) {
+    c.header('Access-Control-Allow-Origin', '*');
+    if (c.req.path.startsWith('/api') || c.req.method !== 'GET') {
       return c.json(
         {
           ok: false,

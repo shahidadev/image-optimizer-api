@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   extractBearerOrHeaderKey,
   HumanChallengeService,
-  resolveAllowedCorsOrigin,
   verifyApiKey,
 } from '../src/lib/auth.js';
 
@@ -14,7 +13,7 @@ function solveSvgPuzzle(svgDataUri: string): string {
   return String(match[2] === '+' ? Number(match[1]) + Number(match[3]) : Number(match[1]) - Number(match[3]));
 }
 
-describe('API key & CORS auth', () => {
+describe('API key auth', () => {
   it('validates matching x-api-key or Authorization Bearer using constant-time hashing', () => {
     expect(verifyApiKey('secret-1', ['secret-1', 'secret-2'])).toBe(true);
     expect(verifyApiKey('wrong', ['secret-1'])).toBe(false);
@@ -22,13 +21,6 @@ describe('API key & CORS auth', () => {
     expect(extractBearerOrHeaderKey(new Headers({ Authorization: 'Bearer abc123' }))).toBe('abc123');
     expect(extractBearerOrHeaderKey(new Headers({ Authorization: 'bearer abc123' }))).toBe('abc123');
     expect(extractBearerOrHeaderKey(new Headers({ 'x-api-key': 'xyz' }))).toBe('xyz');
-  });
-
-  it('allows only exact origins from CORS_ORIGINS', () => {
-    expect(resolveAllowedCorsOrigin('https://app.internal', ['https://app.internal'])).toBe('https://app.internal');
-    expect(resolveAllowedCorsOrigin('https://evil.com', ['https://app.internal'])).toBeNull();
-    expect(resolveAllowedCorsOrigin('https://app.internal', [])).toBeNull();
-    expect(resolveAllowedCorsOrigin(undefined, ['https://app.internal'])).toBeNull();
   });
 });
 

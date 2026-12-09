@@ -5,7 +5,6 @@ export interface AppConfig {
   nodeEnv: string;
   port: number;
   apiKeys: string[];
-  corsOrigins: string[];
   challengeSecret: string;
   maxImageBytes: number;
   demoMaxImageBytes: number;
@@ -34,13 +33,6 @@ function parsePositiveInt(value: string | undefined, fallback: number, name: str
 export function loadEnv(source: Record<string, string | undefined> = process.env): AppConfig {
   const nodeEnv = source.NODE_ENV?.trim() || 'development';
   const apiKeys = parseCsv(source.API_KEYS);
-  const corsOrigins = parseCsv(source.CORS_ORIGINS);
-
-  for (const origin of corsOrigins) {
-    if (origin.includes('*')) {
-      throw new Error('Wildcard * is not allowed in CORS_ORIGINS');
-    }
-  }
 
   let challengeSecret = source.CHALLENGE_SECRET?.trim() || '';
   if (nodeEnv === 'production') {
@@ -66,7 +58,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     nodeEnv,
     port: parsePositiveInt(source.PORT, 3000, 'PORT'),
     apiKeys,
-    corsOrigins,
     challengeSecret,
     maxImageBytes: parsePositiveInt(source.MAX_IMAGE_BYTES, 26_214_400, 'MAX_IMAGE_BYTES'),
     demoMaxImageBytes: parsePositiveInt(source.DEMO_MAX_IMAGE_BYTES, 10_485_760, 'DEMO_MAX_IMAGE_BYTES'),

@@ -44,7 +44,7 @@ Most image microservices force you to compromise: they compress OR upload, break
 | **Delivery: `base64`** | Returns base64 + optional `dataUri` (`includeDataUri: true`) |
 | **Delivery: `imgbb` (up to 32 MiB)** | `POST https://api.imgbb.com/1/upload` with caller `imgbb.apiKey` (or env `IMGBB_API_KEY`); pass `expiration: 0` / `null` / `"never"` for permanent storage; returns links + complete official JSON in `output.imgbb` |
 | **Delivery: `webhook`** | Dispatches output via `multipart`, raw `binary` (`X-Image-Filename`), or `json` with custom `headers`, `cookie`, and SSRF/redirect protection |
-| **Strict Security** | `API_KEYS` (`x-api-key` / Bearer) on `/api/v1/process`, explicit `CORS_ORIGINS` (`*` rejected), SSRF IP-pinning (`allowRedirects: false` on webhooks, magic-byte validation on `url` inputs) |
+| **Strict Security** | `API_KEYS` (`x-api-key` / Bearer) on `/api/v1/process`, open CORS (`Access-Control-Allow-Origin: *`) for browser/Postman access, SSRF IP-pinning (`allowRedirects: false` on webhooks, magic-byte validation on `url` inputs) |
 
 ---
 
@@ -204,7 +204,6 @@ See [.env.example](.env.example):
 | `NODE_ENV` | Recommended | `development` | Set `production` in deployed environments. |
 | `PORT` | No | `3000` | Local HTTP server port for `src/local-server.ts`. |
 | `API_KEYS` | Yes (prod) | — | Comma-separated API keys protecting `/api/v1/process`. |
-| `CORS_ORIGINS` | No | `[]` | Explicit browser origins (wildcard `*` rejected). |
 | `CHALLENGE_SECRET` | Yes (prod) | Random in dev | HMAC secret (`>= 16` chars in prod) for demo puzzles. |
 | `MAX_IMAGE_BYTES` | No | `26214400` (25 MB) | Max input bytes for `/api/v1/process`. |
 | `DEMO_MAX_IMAGE_BYTES` | No | `10485760` (10 MB) | Max input bytes for `/api/demo/process`. |

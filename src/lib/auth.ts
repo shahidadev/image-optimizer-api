@@ -30,14 +30,6 @@ export function verifyApiKey(providedKey: string | null, validKeys: string[]): b
   return matched;
 }
 
-export function resolveAllowedCorsOrigin(
-  origin: string | null | undefined,
-  allowlist: string[],
-): string | null {
-  if (!origin || allowlist.length === 0) return null;
-  return allowlist.includes(origin) ? origin : null;
-}
-
 export interface HumanChallengeResponse {
   token: string;
   expiresAt: number;

@@ -2,26 +2,13 @@ import { realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { getRequestListener } from '@hono/node-server';
-import { serveStatic } from '@hono/node-server/serve-static';
-import { Hono } from 'hono';
 import { createApp } from './hono-app.js';
 import { loadDotEnvIfPresent, loadEnv, type AppConfig } from './lib/env.js';
 
 export function createStandaloneServer(config: AppConfig = loadEnv()): Server {
-  const serverApp = new Hono();
   const apiApp = createApp({ config });
 
-  serverApp.onError((err, c) => {
-    const message = err instanceof Error ? err.message : 'Unexpected server error';
-    return c.json({ ok: false, error: { code: 'INTERNAL_ERROR', message } }, 500);
-  });
-
-  serverApp.route('/', apiApp);
-  serverApp.get('/docs', serveStatic({ path: './public/docs.html' }));
-  serverApp.get('/', serveStatic({ path: './public/index.html' }));
-  serverApp.use('/*', serveStatic({ root: './public' }));
-
-  const requestListener = getRequestListener(serverApp.fetch, {
+  const requestListener = getRequestListener(apiApp.fetch, {
     errorHandler: (err) => {
       const message = err instanceof Error ? err.message : 'Invalid HTTP request';
       return Response.json(
@@ -32,7 +19,10 @@ export function createStandaloneServer(config: AppConfig = loadEnv()): Server {
             message: `Invalid HTTP request: ${message}`,
           },
         },
-        { status: 400 },
+        {
+          status: 400,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+        },
       );
     },
   });
@@ -49,7 +39,7 @@ export function createStandaloneServer(config: AppConfig = loadEnv()): Server {
       },
     });
     socket.end(
-      `HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(payload, 'utf8')}\r\nConnection: close\r\n\r\n${payload}`,
+      `HTTP/1.1 400 Bad Request\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(payload, 'utf8')}\r\nConnection: close\r\n\r\n${payload}`,
     );
   });
 
