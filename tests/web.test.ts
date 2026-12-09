@@ -160,6 +160,11 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(existsSync(join(rootDir, 'src/app.ts'))).toBe(false);
     expect(existsSync(join(rootDir, 'src/server.ts'))).toBe(false);
 
+    const entrySrc = readText('src/index.ts');
+    expect(entrySrc).toMatch(/from\s+['"]hono['"]/);
+    expect(entrySrc).toContain('new Hono');
+    expect(entrySrc).toContain('export default');
+
     expect(readmeMd).toContain('https://github.com/shahidadev/image-optimizer-api');
     expect(readmeMd).toContain('vercel.com/new/');
     expect(readmeMd).toContain('Postman');

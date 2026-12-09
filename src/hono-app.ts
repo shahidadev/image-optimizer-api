@@ -15,6 +15,7 @@ import { uploadToWebhook } from './lib/webhook.js';
 import { DemoProcessSchema, ProcessInputSchema, type ProcessPayload } from './schemas.js';
 
 export interface CreateAppDeps {
+  app?: Hono;
   config?: AppConfig;
   challengeService?: HumanChallengeService;
   fetchFn?: typeof fetch;
@@ -200,7 +201,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
   const config = deps.config ?? loadEnv();
   const challengeService =
     deps.challengeService ?? new HumanChallengeService(config.challengeSecret);
-  const app = new Hono();
+  const app = deps.app ?? new Hono();
 
   app.use('*', async (c, next) => {
     c.header('X-Content-Type-Options', 'nosniff');
