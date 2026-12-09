@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 
 export interface AppConfig {
   nodeEnv: string;
@@ -72,4 +73,16 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     ...(imgbbApiKey ? { imgbbApiKey } : {}),
     ...(imgbbDefaultExpiration !== undefined ? { imgbbDefaultExpiration } : {}),
   };
+}
+
+export function loadDotEnvIfPresent(paths: Array<string | URL>): string | null {
+  // shortcut: process.loadEnvFile requires Node >= 20.12; ignores missing files cleanly via existsSync
+  if (typeof process.loadEnvFile !== 'function') return null;
+  for (const candidate of paths) {
+    if (existsSync(candidate)) {
+      process.loadEnvFile(candidate);
+      return typeof candidate === 'string' ? candidate : candidate.pathname;
+    }
+  }
+  return null;
 }

@@ -1,8 +1,36 @@
 {
-  "name": "image-conv-comp",
+  "name": "image-studio-api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "description": "High-performance TypeScript Image Studio API & Playground powered by Hono, Sharp, and @jsquash/jxl for compression, resizing, WebP/AVIF/JXL/ICO conversion, imgBB CDN hosting, and authenticated webhooks.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shahidadev/image-studio-api.git"
+  },
+  "homepage": "https://github.com/shahidadev/image-studio-api#readme",
+  "keywords": [
+    "image-compressor",
+    "image-converter",
+    "image-resizer",
+    "image-optimization",
+    "webp",
+    "avif",
+    "jxl",
+    "jpeg-xl",
+    "ico",
+    "favicon-generator",
+    "imgbb",
+    "webhook",
+    "hono",
+    "sharp",
+    "vercel",
+    "typescript",
+    "rest-api"
+  ],
+  "engines": {
+    "node": ">=20.12.0"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",

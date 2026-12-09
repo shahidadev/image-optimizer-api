@@ -81,6 +81,21 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(appJs).toContain('imgbb');
     expect(appJs).toContain('webhook');
     expect(appJs).toContain('payloadFormat');
+
+    const manualMarker = '<div id="manualSection"';
+    const manualIdx = indexHtml.indexOf(manualMarker);
+    expect(manualIdx).toBeGreaterThan(0);
+    const beforeManualHtml = indexHtml.slice(0, manualIdx);
+    expect(beforeManualHtml).toContain('id="scalePercent"');
+    expect(beforeManualHtml).toContain('id="width"');
+    expect(beforeManualHtml).toContain('id="height"');
+    expect(beforeManualHtml).toContain('id="targetSizeKb"');
+
+    const manualBlockStart = appJs.indexOf("if (payload.mode === 'manual')");
+    expect(manualBlockStart).toBeGreaterThan(0);
+    const beforeManualJs = appJs.slice(0, manualBlockStart);
+    expect(beforeManualJs).toContain("numOrUndefined('scalePercent')");
+    expect(beforeManualJs).toContain("$('targetSizeKb')");
   });
 
   it('documents authentication, CORS, limits, parameters, imgBB, webhook, .ico, .jxl, and snippets across docs', () => {
@@ -120,5 +135,15 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(docMd).not.toContain('api/index.ts');
     expect(docMd).not.toContain('src/lib/challenge.ts');
     expect(docMd).toContain('encode:webp');
+
+    const pkgJson = JSON.parse(readText('package.json')) as { name: string };
+    expect(pkgJson.name).toBe('image-studio-api');
+
+    expect(readmeMd).toContain('https://github.com/shahidadev/image-studio-api');
+    expect(readmeMd).toContain('vercel.com/new/clone');
+    expect(readmeMd).toContain('Postman');
+    expect(readmeMd).toContain('apiKey');
+    expect(docsHtml).toContain('Postman');
+    expect(docMd).toContain('Postman');
   });
 });

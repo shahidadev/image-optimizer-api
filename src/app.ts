@@ -327,7 +327,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     };
   }
 
-  app.post('/api/v1/process', async (c) => {
+  const handleV1Process = async (c: Context) => {
     if (config.apiKeys.length === 0) {
       throw new ApiHttpError(503, 'SERVICE_UNAVAILABLE', 'API keys are not configured');
     }
@@ -350,9 +350,29 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     }
 
     return c.json(await runProcessPipeline(parsed.data, config.maxImageBytes));
-  });
+  };
 
-  app.post('/api/demo/process', async (c) => {
+  app.post('/api/v1/process', handleV1Process);
+  app.post('/api/v1/process/', handleV1Process);
+
+  const v1MethodNotAllowed = (c: Context) => {
+    c.header('Allow', 'POST, OPTIONS');
+    return c.json(
+      {
+        ok: false,
+        error: {
+          code: 'METHOD_NOT_ALLOWED',
+          message:
+            'Use POST /api/v1/process with Content-Type: application/json and header x-api-key (or Authorization: Bearer). See /docs for Postman setup.',
+        },
+      },
+      405,
+    );
+  };
+  app.all('/api/v1/process', v1MethodNotAllowed);
+  app.all('/api/v1/process/', v1MethodNotAllowed);
+
+  const handleDemoProcess = async (c: Context) => {
     enforceContentLength(c, config.demoMaxImageBytes);
     const raw = await readJsonBody(c, config.demoMaxImageBytes);
     const parsed = DemoProcessSchema.safeParse(raw);
@@ -385,7 +405,26 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
 
     const { challenge: _challenge, ...processPayload } = parsed.data;
     return c.json(await runProcessPipeline(processPayload, config.demoMaxImageBytes));
-  });
+  };
+
+  app.post('/api/demo/process', handleDemoProcess);
+  app.post('/api/demo/process/', handleDemoProcess);
+
+  const demoMethodNotAllowed = (c: Context) => {
+    c.header('Allow', 'POST, OPTIONS');
+    return c.json(
+      {
+        ok: false,
+        error: {
+          code: 'METHOD_NOT_ALLOWED',
+          message: 'Use POST /api/demo/process with JSON body and solved human challenge token.',
+        },
+      },
+      405,
+    );
+  };
+  app.all('/api/demo/process', demoMethodNotAllowed);
+  app.all('/api/demo/process/', demoMethodNotAllowed);
 
   return app;
 }

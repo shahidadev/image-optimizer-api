@@ -497,4 +497,63 @@ describe('HTTP API', () => {
       if (jxlOut.outputFormat !== 'jxl' || icoOut.outputFormat !== 'ico') process.exit(3);
     `]);
   });
+
+  it('handles trailing slash /api/v1/process/, returns 405 Method Not Allowed on GET, and allows caller imgbb.apiKey when server IMGBB_API_KEY is unset', async () => {
+    const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const form = init?.body as FormData;
+      expect(form.get('key')).toBe('caller-personal-imgbb-key');
+      return new Response(
+        JSON.stringify({
+          data: {
+            id: 'abc123',
+            url: 'https://i.ibb.co/abc123/test.webp',
+            display_url: 'https://i.ibb.co/abc123/test.webp',
+            url_viewer: 'https://ibb.co/abc123',
+            delete_url: 'https://ibb.co/abc123/del',
+          },
+          success: true,
+          status: 200,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const app = createApp({
+      config: makeTestConfig({ imgbbApiKey: undefined }),
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const getRes = await app.request('/api/v1/process', { method: 'GET' });
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get('allow')).toContain('POST');
+    const getBody = (await getRes.json()) as { ok: boolean; error: { code: string; message: string } };
+    expect(getBody.ok).toBe(false);
+    expect(getBody.error.code).toBe('METHOD_NOT_ALLOWED');
+    expect(getBody.error.message).toContain('POST /api/v1/process');
+
+    const png = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: { r: 20, g: 120, b: 220 } },
+    })
+      .png()
+      .toBuffer();
+
+    const slashRes = await app.request('/api/v1/process/', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        base64: png.toString('base64'),
+        format: 'webp',
+        output: 'imgbb',
+        imgbb: { apiKey: 'caller-personal-imgbb-key' },
+      }),
+    });
+    expect(slashRes.status).toBe(200);
+    const slashJson = (await slashRes.json()) as {
+      ok: boolean;
+      output: { type: string; url: string };
+    };
+    expect(slashJson.ok).toBe(true);
+    expect(slashJson.output.type).toBe('imgbb');
+    expect(slashJson.output.url).toBe('https://i.ibb.co/abc123/test.webp');
+  });
 });

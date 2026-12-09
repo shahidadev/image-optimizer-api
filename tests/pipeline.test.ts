@@ -294,4 +294,24 @@ describe('processImageBuffer', () => {
     expect(expandedIco.height).toBe(256);
     expect(decodeIco(expandedIco.buffer).map((frame) => frame.width)).toEqual([16, 48, 256]);
   });
+
+  it('supports combined resize and targetSizeKb in auto optimize mode', async () => {
+    const bigPng = await makeGradientPng(200, 120, false);
+    const autoResized = await processImageBuffer(
+      bigPng,
+      {
+        mode: 'auto',
+        format: 'auto',
+        resize: { scalePercent: 50 },
+        options: { targetSizeKb: 5 },
+      },
+      10_000_000,
+    );
+
+    expect(autoResized.width).toBe(100);
+    expect(autoResized.height).toBe(60);
+    expect(autoResized.pipeline).toContain('resize');
+    expect(autoResized.targetSizeReached).toBe(true);
+    expect(autoResized.buffer.length).toBeLessThanOrEqual(5 * 1024);
+  });
 });

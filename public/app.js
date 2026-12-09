@@ -267,28 +267,30 @@
     }
 
     let hasResize = false;
+    const resize = {};
+    const sp = numOrUndefined('scalePercent');
+    const w = numOrUndefined('width');
+    const h = numOrUndefined('height');
+    if (sp !== undefined) resize.scalePercent = sp;
+    if (w !== undefined) resize.width = Math.round(w);
+    if (h !== undefined) resize.height = Math.round(h);
+    if (sp !== undefined || w !== undefined || h !== undefined) {
+      hasResize = true;
+      resize.fit = $('fit').value;
+      resize.withoutEnlargement = $('withoutEnlargement').checked;
+      payload.resize = resize;
+    }
+
     const options = {};
     if (parsedIcoSizes) {
       options.icoSizes = parsedIcoSizes;
     }
+    if ($('targetSizeKb').value.trim()) {
+      options.targetSizeKb = Number($('targetSizeKb').value);
+    }
 
     if (payload.mode === 'manual') {
-      const resize = {};
-      const sp = numOrUndefined('scalePercent');
-      const w = numOrUndefined('width');
-      const h = numOrUndefined('height');
-      if (sp !== undefined) resize.scalePercent = sp;
-      if (w !== undefined) resize.width = Math.round(w);
-      if (h !== undefined) resize.height = Math.round(h);
-      if (sp !== undefined || w !== undefined || h !== undefined) {
-        hasResize = true;
-        resize.fit = $('fit').value;
-        resize.withoutEnlargement = $('withoutEnlargement').checked;
-        payload.resize = resize;
-      }
-
       if ($('quality').value.trim()) options.quality = Math.round(Number($('quality').value));
-      if ($('targetSizeKb').value.trim()) options.targetSizeKb = Number($('targetSizeKb').value);
       if ($('effort').value.trim()) options.effort = Math.round(Number($('effort').value));
       if ($('chromaSubsampling').value) options.chromaSubsampling = $('chromaSubsampling').value;
       if ($('compressionLevel').value.trim()) {

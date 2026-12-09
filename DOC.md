@@ -1,6 +1,6 @@
-# Image Studio — Complete Technical Documentation
+# Image Studio API (`image-studio-api`) — Complete Technical Documentation
 
-This document provides the full engineering reference for **Image Studio**, covering architecture, security controls, image formats (including `.ico` and `.jxl`), custom file naming, **imgBB** integration, authenticated **webhook** uploads, schemas, and troubleshooting.
+This document provides the full engineering reference for **Image Studio API** ([github.com/shahidadev/image-studio-api](https://github.com/shahidadev/image-studio-api)), covering architecture, security controls, image formats (including `.ico` and `.jxl`), custom file naming, **imgBB** integration, authenticated **webhook** uploads, Postman setup, schemas, and troubleshooting.
 
 ---
 
@@ -33,7 +33,7 @@ This document provides the full engineering reference for **Image Studio**, cove
 | `/health` | `GET` | Public | — | JSON service status and limits |
 | `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, expiresAt, svgDataUri }` (`Cache-Control: no-store`) |
 | `/api/demo/process` | `POST` | Challenge + Honeypot | `DEMO_MAX_IMAGE_BYTES` (10 MB default) | Demo processing endpoint with rate limits |
-| `/api/v1/process` | `POST` | `x-api-key` or `Authorization: Bearer` | `MAX_IMAGE_BYTES` (25 MB default) | Authenticated production processing API |
+| `POST /api/v1/process` (or `/`) | `POST` | `x-api-key` or `Authorization: Bearer` | `MAX_IMAGE_BYTES` (25 MB default) | Authenticated production processing API (non-POST returns `405`) |
 
 ### Input Rules (`base64` vs Direct `url`)
 - Requests must provide **exactly one** of `base64` or `url` (`400 VALIDATION_ERROR` otherwise).
@@ -54,7 +54,7 @@ This document provides the full engineering reference for **Image Studio**, cove
 | `output` | `string` | Default `"base64"` | One of `"base64"`, `"imgbb"`, `"webhook"`. |
 | `includeDataUri` | `boolean` | Default `false` | When `output: "base64"`, adds `output.dataUri`. |
 | `format` | `string` | Default `"auto"` | `"auto"`, `"webp"`, `"avif"`, `"jxl"`, `"ico"`, `"jpeg"`, `"png"`, `"gif"`, `"tiff"`. |
-| `mode` | `string` | Default `"auto"` | `"auto"` (smart optimization) or `"manual"` (explicit options). |
+| `mode` | `string` | Default `"auto"` | `"auto"` (smart optimization; honors `resize` and `options.targetSizeKb`) or `"manual"` (full encoder controls). |
 | `resize` | `object` | Optional | Resize configuration (cannot be combined with `options.icoSizes`). |
 | `options` | `object` | Optional | Encoder & format-specific settings. |
 | `imgbb` | `object` | Optional (only when `output: "imgbb"`) | `{ apiKey?, expiration? }`. |
@@ -253,7 +253,35 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
 
 ---
 
-## 10. End-to-End Usage Examples
+## 10. Postman Setup & Troubleshooting
+
+1. **Method & URL:** Select **`POST`** and enter `http://localhost:3000/api/v1/process`.
+2. **Headers Tab:**
+   - `Content-Type: application/json`
+   - `x-api-key: <your key from .env API_KEYS>` (or `Authorization: Bearer <key>`)
+3. **Body Tab:** Select **raw** -> **JSON**, for example:
+   ```json
+   {
+     "url": "https://example.com/photo.png",
+     "name": "optimized-banner",
+     "mode": "auto",
+     "resize": { "scalePercent": 50 },
+     "options": { "targetSizeKb": 120 },
+     "output": "imgbb",
+     "imgbb": {
+       "apiKey": "OPTIONAL_CALLER_OWN_IMGBB_KEY",
+       "expiration": 3600
+     }
+   }
+   ```
+4. **Common Postman Errors:**
+   - **`404 Not Found` / `405 METHOD_NOT_ALLOWED`:** You either hit `GET` instead of `POST`, or an older server build without trailing-slash/`405` support is still running on port `3000`. Stop the old process, rebuild (`npm run build`), and restart (`npm start` or `npm run dev`).
+   - **`503 SERVICE_UNAVAILABLE` / `503 IMGBB_NOT_CONFIGURED`:** Ensure `.env` exists in the project root with `API_KEYS` and `IMGBB_API_KEY`, then restart `npm start` / `npm run dev` so `src/server.ts` loads `.env` (`process.loadEnvFile`). Even without a server `IMGBB_API_KEY`, callers can pass their own `imgbb.apiKey` in the JSON body.
+   - **`401 UNAUTHORIZED`:** `x-api-key` or Bearer token doesn't match any value in `.env` `API_KEYS`.
+
+---
+
+## 11. End-to-End Usage Examples
 
 ### cURL — Convert to `.jxl` & Host on imgBB
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>API Documentation — Image Studio</title>
+  <title>API Documentation — Image Studio API</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -20,7 +20,7 @@
   <main class="container">
     <div class="page-intro">
       <h1>Image Studio API Documentation</h1>
-      <p>REST API reference for automated image compression, resizing, naming, format conversion (including <code>.ico</code> &amp; <code>.jxl</code>), <strong>imgBB</strong> hosting, and authenticated <strong>webhook</strong> uploads.</p>
+      <p>REST API reference for <code>image-studio-api</code> — automated image compression, resizing, naming, format conversion (including <code>.ico</code> &amp; <code>.jxl</code>), <strong>imgBB</strong> hosting, and authenticated <strong>webhook</strong> uploads.</p>
     </div>
 
     <section class="card" style="margin-bottom: 1.25rem;">
@@ -71,7 +71,7 @@
           <tr><td><code>output</code></td><td><code>base64</code> | <code>imgbb</code> | <code>webhook</code></td><td><code>"base64"</code></td><td>Return inline base64, upload to imgBB, or forward to your custom authenticated endpoint.</td></tr>
           <tr><td><code>includeDataUri</code></td><td>boolean</td><td><code>false</code></td><td>Includes <code>output.dataUri</code> when <code>output</code> is <code>"base64"</code>.</td></tr>
           <tr><td><code>format</code></td><td><code>auto</code> | <code>webp</code> | <code>avif</code> | <code>jxl</code> | <code>ico</code> | <code>jpeg</code> | <code>png</code> | <code>gif</code> | <code>tiff</code></td><td><code>"auto"</code></td><td>Target output format.</td></tr>
-          <tr><td><code>mode</code></td><td><code>auto</code> | <code>manual</code></td><td><code>"auto"</code></td><td>Auto mode selects tuned compression/size guard; Manual applies explicit resize and encoder flags.</td></tr>
+          <tr><td><code>mode</code></td><td><code>auto</code> | <code>manual</code></td><td><code>"auto"</code></td><td>Auto mode selects smart compression/size guard while still honoring <code>resize</code> and <code>options.targetSizeKb</code>; Manual enables full encoder overrides.</td></tr>
           <tr><td><code>resize.scalePercent</code></td><td>number (1–400)</td><td>—</td><td>Proportional scale factor (e.g. <code>50</code> halves pixel dimensions).</td></tr>
           <tr><td><code>resize.width / height</code></td><td>int (1–16384)</td><td>—</td><td>Target pixels with <code>fit</code> (<code>inside|cover|contain|fill|outside</code>) &amp; <code>withoutEnlargement</code>.</td></tr>
           <tr><td><code>options.quality</code></td><td>int (1–100)</td><td>format-tuned</td><td>Encoder quality across lossy/palette formats and JXL.</td></tr>
@@ -112,7 +112,32 @@
     <section class="card">
       <h2>6. Usage Examples</h2>
 
-      <h3>cURL (Convert to JXL &amp; Upload to imgBB with Full Official Response)</h3>
+      <h3>cURL (Upload to Your Own imgBB Account via Per-Request <code>imgbb.apiKey</code>)</h3>
+      <pre>curl -X POST https://your-host.vercel.app/api/v1/process \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_API_KEY" \
+  -d '{
+    "url": "https://example.com/hero.png",
+    "name": "hero-compressed",
+    "mode": "auto",
+    "resize": { "scalePercent": 50 },
+    "options": { "targetSizeKb": 120 },
+    "output": "imgbb",
+    "imgbb": {
+      "apiKey": "CALLER_OWN_IMGBB_API_KEY",
+      "expiration": 3600
+    }
+  }'</pre>
+
+      <h3>Postman Quick Setup &amp; Troubleshooting</h3>
+      <ul>
+        <li><strong>Method &amp; URL:</strong> Set HTTP method to <strong><code>POST</code></strong> (not <code>GET</code>) and URL to <code>http://localhost:3000/api/v1/process</code>. Sending <code>GET</code> returns <code>405 METHOD_NOT_ALLOWED</code>.</li>
+        <li><strong>Headers Tab:</strong> Add <code>Content-Type: application/json</code> and <code>x-api-key: &lt;value from .env API_KEYS&gt;</code>.</li>
+        <li><strong>Body Tab:</strong> Choose <strong>raw</strong> &rarr; <strong>JSON</strong> and send valid JSON (with either <code>"base64"</code> or <code>"url"</code>).</li>
+        <li><strong>If you see <code>503 API keys are not configured</code> or <code>IMGBB_NOT_CONFIGURED</code>:</strong> Ensure <code>.env</code> is saved at project root and restart the local server (<code>npm run build &amp;&amp; npm start</code> or <code>npm run dev</code>). Callers without a server key can still pass their own <code>imgbb.apiKey</code> in JSON.</li>
+      </ul>
+
+      <h3>cURL (Convert to JXL &amp; Upload to imgBB with Server Key)</h3>
       <pre>curl -X POST https://your-host.vercel.app/api/v1/process \
   -H "Content-Type: application/json" \
   -H "x-api-key: YOUR_API_KEY" \

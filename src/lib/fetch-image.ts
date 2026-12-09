@@ -207,7 +207,7 @@ export function pinnedNodeFetch(
     };
 
     const reqHeaders: Record<string, string> = {
-      'User-Agent': 'image-conv-comp/1.0',
+      'User-Agent': 'image-studio-api/1.0',
       ...(opts.headers ?? {}),
     };
     if (opts.body !== undefined && reqHeaders['Content-Length'] === undefined && reqHeaders['content-length'] === undefined) {

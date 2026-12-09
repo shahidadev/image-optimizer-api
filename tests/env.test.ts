@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadEnv } from '../src/lib/env.js';
+import { loadDotEnvIfPresent, loadEnv } from '../src/lib/env.js';
 
 describe('loadEnv', () => {
   it('returns default limits and parses comma-separated keys, origins, and imgbb config', () => {
@@ -31,5 +34,30 @@ describe('loadEnv', () => {
     expect(low.imgbbDefaultExpiration).toBe(60);
     const high = loadEnv({ NODE_ENV: 'test', IMGBB_DEFAULT_EXPIRATION: '99999999' });
     expect(high.imgbbDefaultExpiration).toBe(15552000);
+  });
+
+  it('loads missing env keys from .env via loadDotEnvIfPresent without overwriting existing env vars', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'imgstudio-env-'));
+    const envFile = join(dir, '.env');
+    writeFileSync(envFile, 'TEST_DOTENV_A=from-file\nTEST_DOTENV_B=from-file-b\n', 'utf8');
+
+    const prevA = process.env.TEST_DOTENV_A;
+    const prevB = process.env.TEST_DOTENV_B;
+    process.env.TEST_DOTENV_A = 'already-set';
+    delete process.env.TEST_DOTENV_B;
+
+    try {
+      const loaded = loadDotEnvIfPresent([join(dir, 'missing.env'), envFile]);
+      expect(loaded).toBe(envFile);
+      expect(process.env.TEST_DOTENV_A).toBe('already-set');
+      expect(process.env.TEST_DOTENV_B).toBe('from-file-b');
+      expect(loadDotEnvIfPresent([join(dir, 'nope.env')])).toBeNull();
+    } finally {
+      if (prevA === undefined) delete process.env.TEST_DOTENV_A;
+      else process.env.TEST_DOTENV_A = prevA;
+      if (prevB === undefined) delete process.env.TEST_DOTENV_B;
+      else process.env.TEST_DOTENV_B = prevB;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
