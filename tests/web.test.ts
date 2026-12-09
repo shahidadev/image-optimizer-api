@@ -151,10 +151,11 @@ describe('public static pages, root docs & zero secret leakage', () => {
 
     const vercelConfig = JSON.parse(readText('vercel.json')) as {
       rewrites?: unknown;
-      functions?: Record<string, unknown>;
+      functions?: Record<string, { includeFiles?: string }>;
     };
     expect(vercelConfig.rewrites).toBeUndefined();
     expect(vercelConfig.functions?.['src/index.ts']).toBeDefined();
+    expect(vercelConfig.functions?.['src/index.ts']?.includeFiles).toContain('public/**');
 
     expect(existsSync(join(rootDir, 'src/index.ts'))).toBe(true);
     expect(existsSync(join(rootDir, 'src/app.ts'))).toBe(false);

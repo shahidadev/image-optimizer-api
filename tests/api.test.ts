@@ -33,7 +33,7 @@ function solveSvg(svgDataUri: string): string {
 }
 
 describe('HTTP API', () => {
-  it('returns health status with configured limits', async () => {
+  it('returns health status and serves playground, docs, styles, and app.js directly via Hono app', async () => {
     const app = createApp({ config: makeTestConfig() });
     const res = await app.request('/health');
     expect(res.status).toBe(200);
@@ -45,6 +45,24 @@ describe('HTTP API', () => {
         maxInputPixels: 10_000_000,
       },
     });
+
+    const home = await app.request('/');
+    expect(home.status).toBe(200);
+    expect(home.headers.get('content-type')).toContain('text/html');
+    expect(await home.text()).toContain('Image Optimizer API');
+
+    const docs = await app.request('/docs');
+    expect(docs.status).toBe(200);
+    expect(docs.headers.get('content-type')).toContain('text/html');
+    expect(await docs.text()).toContain('/api/v1/process');
+
+    const js = await app.request('/app.js');
+    expect(js.status).toBe(200);
+    expect(js.headers.get('content-type')).toContain('javascript');
+
+    const css = await app.request('/styles.css');
+    expect(css.status).toBe(200);
+    expect(css.headers.get('content-type')).toContain('text/css');
   });
 
   it('rejects missing/invalid API key with 401 and empty API_KEYS config with 503', async () => {

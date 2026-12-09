@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
@@ -272,6 +275,31 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       },
     });
   });
+
+  const publicAssets: Record<string, { file: string; contentType: string; cacheControl: string }> = {
+    '/': { file: 'index.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' },
+    '/index.html': { file: 'index.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' },
+    '/docs': { file: 'docs.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' },
+    '/docs.html': { file: 'docs.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' },
+    '/app.js': { file: 'app.js', contentType: 'application/javascript; charset=utf-8', cacheControl: 'public, max-age=300' },
+    '/styles.css': { file: 'styles.css', contentType: 'text/css; charset=utf-8', cacheControl: 'public, max-age=300' },
+  };
+
+  for (const [routePath, meta] of Object.entries(publicAssets)) {
+    app.get(routePath, (c) => {
+      const candidates = [
+        join(process.cwd(), 'public', meta.file),
+        fileURLToPath(new URL(`../public/${meta.file}`, import.meta.url)),
+      ];
+      const filePath = candidates.find((candidate) => existsSync(candidate));
+      if (!filePath) return c.notFound();
+      const buf = readFileSync(filePath);
+      return c.body(new Uint8Array(buf), 200, {
+        'Content-Type': meta.contentType,
+        'Cache-Control': meta.cacheControl,
+      });
+    });
+  }
 
   app.get('/api/demo/challenge', (c) => {
     c.header('Cache-Control', 'no-store');

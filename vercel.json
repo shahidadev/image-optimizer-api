@@ -4,7 +4,7 @@
   "functions": {
     "src/index.ts": {
       "maxDuration": 60,
-      "includeFiles": "node_modules/{sharp,@img,@jsquash}/**"
+      "includeFiles": "{public/**,node_modules/{sharp,@img,@jsquash}/**}"
     }
   }
 }
