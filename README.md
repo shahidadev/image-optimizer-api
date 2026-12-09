@@ -11,7 +11,7 @@
 [![Sharp](https://img.shields.io/badge/Sharp-libvips-99CC00)](https://sharp.pixelplumbing.com/)
 [![JPEG XL](https://img.shields.io/badge/JPEG%20XL-WASM%20.jxl-6B4FBB)](https://jpegxl.info/)
 
-[![Deploy with Vercel](https://vercel.com/new/import?repository-name=image-optimizer-api&s=https%3A%2F%2Fgithub.com%2Fshahidadev%2Fimage-optimizer-api)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/import?repository-name=image-optimizer-api&s=https%3A%2F%2Fgithub.com%2Fshahidadev%2Fimage-optimizer-api)
 
 [Playground (`/`)] · [Interactive API Docs (`/docs`)] · [Full Engineering Reference (`DOC.md`)](DOC.md)
 
