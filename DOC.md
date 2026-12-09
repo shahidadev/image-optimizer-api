@@ -6,7 +6,7 @@ This document provides the full engineering reference for **Image Optimizer API*
 
 ## 1. Architecture Overview
 
-- **HTTP App (`src/app.ts`)**: Built on Hono (`src/server.ts` for standalone Node, `src/index.ts` for Vercel serverless).
+- **HTTP App (`src/hono-app.ts`)**: Built on Hono (`src/local-server.ts` for standalone Node, `src/index.ts` for Vercel serverless).
 - **Environment & Security (`src/lib/env.ts`, `src/lib/auth.ts`)**:
   - Timing-safe API key comparison and `HumanChallengeService` live in `src/lib/auth.ts`.
   - Strict CORS origin allowlist (`CORS_ORIGINS`, rejects wildcard `*`).
@@ -278,7 +278,7 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
 4. **Body Tab — Option B (`form-data` direct file upload):**
    Upload a binary image under key `file` (or `image`) plus optional text fields (`name`, `format`, `mode`, `output`, and JSON strings for `resize`, `options`, `imgbb`, `webhook`).
 5. **Common Postman Errors:**
-   - **`400 Bad Request` (e.g., `HTTP_PARSE_ERROR`, `BAD_REQUEST`, `INVALID_JSON`, `VALIDATION_ERROR`):** Standalone server (`src/server.ts`) emits structured JSON instead of blank 400 responses. Verify `http://` (not `https://`), no spaces/backslashes in URLs, valid header values without newlines, or `form-data` vs valid JSON. Formats also accept `"jpg"`/`"tif"` aliases and base64url characters.
+   - **`400 Bad Request` (e.g., `HTTP_PARSE_ERROR`, `BAD_REQUEST`, `INVALID_JSON`, `VALIDATION_ERROR`):** Standalone server (`src/local-server.ts`) emits structured JSON instead of blank 400 responses. Verify `http://` (not `https://`), no spaces/backslashes in URLs, valid header values without newlines, or `form-data` vs valid JSON. Formats also accept `"jpg"`/`"tif"` aliases and base64url characters.
    - **`404 Not Found` / `405 METHOD_NOT_ALLOWED`:** Switch request method from `GET` to **`POST`**.
    - **`503 SERVICE_UNAVAILABLE` / `503 IMGBB_NOT_CONFIGURED`:** Save `.env` at project root and restart local server (`npm run dev` or `npm run build && npm start`), or pass your own `imgbb.apiKey`.
    - **`401 UNAUTHORIZED`:** Match `.env` `API_KEYS`.

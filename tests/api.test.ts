@@ -4,9 +4,9 @@ import net from 'node:net';
 import { createRequire } from 'node:module';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
-import { createApp } from '../src/app.js';
+import { createApp } from '../src/hono-app.js';
 import type { AppConfig } from '../src/lib/env.js';
-import { createStandaloneServer } from '../src/server.js';
+import { createStandaloneServer } from '../src/local-server.js';
 
 const require = createRequire(import.meta.url);
 

@@ -5,7 +5,7 @@
 **All-in-one TypeScript Image Compressor, Resizer, Format Converter & Delivery API (WebP · AVIF · JXL · ICO · PNG · JPEG · GIF · TIFF)**  
 *Smart Auto Optimization with Resize & Target KB Budget, Permanent (`Never Expire`) or Expiring `imgBB` Uploads (with Per-Request Keys), Authenticated Webhooks, and a Built-in Playground.*
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5%2F7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.12-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Hono](https://img.shields.io/badge/Hono-REST%20API-E36002?logo=hono&logoColor=white)](https://hono.dev/)
 [![Sharp](https://img.shields.io/badge/Sharp-libvips-99CC00)](https://sharp.pixelplumbing.com/)
@@ -50,7 +50,7 @@ Most image microservices force you to compromise: they compress OR upload, break
 
 ## Quick Start (Local Development)
 
-Requires **Node.js `>=20.12.0`**. `src/server.ts` automatically loads `.env` via `loadDotEnvIfPresent` and emits structured JSON errors (`HTTP_PARSE_ERROR` / `BAD_REQUEST`) instead of blank `400` responses.
+Requires **Node.js `>=20.12.0`**. `src/local-server.ts` automatically loads `.env` via `loadDotEnvIfPresent` and emits structured JSON errors (`HTTP_PARSE_ERROR` / `BAD_REQUEST`) instead of blank `400` responses.
 
 ```bash
 git clone https://github.com/shahidadev/image-optimizer-api.git
@@ -202,7 +202,7 @@ See [.env.example](.env.example):
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
 | `NODE_ENV` | Recommended | `development` | Set `production` in deployed environments. |
-| `PORT` | No | `3000` | Local HTTP server port for `src/server.ts`. |
+| `PORT` | No | `3000` | Local HTTP server port for `src/local-server.ts`. |
 | `API_KEYS` | Yes (prod) | — | Comma-separated API keys protecting `/api/v1/process`. |
 | `CORS_ORIGINS` | No | `[]` | Explicit browser origins (wildcard `*` rejected). |
 | `CHALLENGE_SECRET` | Yes (prod) | Random in dev | HMAC secret (`>= 16` chars in prod) for demo puzzles. |

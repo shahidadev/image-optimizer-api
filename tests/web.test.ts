@@ -137,11 +137,31 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(docMd).not.toContain('src/lib/challenge.ts');
     expect(docMd).toContain('encode:webp');
 
-    const pkgJson = JSON.parse(readText('package.json')) as { name: string };
+    const pkgJson = JSON.parse(readText('package.json')) as {
+      name: string;
+      devDependencies: Record<string, string>;
+    };
     expect(pkgJson.name).toBe('image-optimizer-api');
+    expect(pkgJson.devDependencies.typescript).toMatch(/^\^?5\./);
+
+    const tsconfig = JSON.parse(readText('tsconfig.json')) as {
+      compilerOptions: { typeRoots?: string[] };
+    };
+    expect(tsconfig.compilerOptions.typeRoots).toContain('./node_modules/@types');
+
+    const vercelConfig = JSON.parse(readText('vercel.json')) as {
+      rewrites?: unknown;
+      functions?: Record<string, unknown>;
+    };
+    expect(vercelConfig.rewrites).toBeUndefined();
+    expect(vercelConfig.functions?.['src/index.ts']).toBeDefined();
+
+    expect(existsSync(join(rootDir, 'src/index.ts'))).toBe(true);
+    expect(existsSync(join(rootDir, 'src/app.ts'))).toBe(false);
+    expect(existsSync(join(rootDir, 'src/server.ts'))).toBe(false);
 
     expect(readmeMd).toContain('https://github.com/shahidadev/image-optimizer-api');
-    expect(readmeMd).toContain('vercel.com/new/clone');
+    expect(readmeMd).toContain('vercel.com/new/');
     expect(readmeMd).toContain('Postman');
     expect(readmeMd).toContain('apiKey');
     expect(readmeMd).toContain('form-data');

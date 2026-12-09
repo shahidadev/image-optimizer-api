@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { createApp } from './app.js';
+import { createApp } from './hono-app.js';
 import { loadDotEnvIfPresent, loadEnv, type AppConfig } from './lib/env.js';
 
 export function createStandaloneServer(config: AppConfig = loadEnv()): Server {
