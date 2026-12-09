@@ -1,6 +1,6 @@
-# Image Studio API (`image-studio-api`) — Complete Technical Documentation
+# Image Optimizer API (`image-optimizer-api`) — Complete Technical Documentation
 
-This document provides the full engineering reference for **Image Studio API** ([github.com/shahidadev/image-studio-api](https://github.com/shahidadev/image-studio-api)), covering architecture, security controls, image formats (including `.ico` and `.jxl`), custom file naming, **imgBB** integration, authenticated **webhook** uploads, Postman setup, schemas, and troubleshooting.
+This document provides the full engineering reference for **Image Optimizer API** ([github.com/shahidadev/image-optimizer-api](https://github.com/shahidadev/image-optimizer-api)), covering architecture, security controls, image formats (including `.ico` and `.jxl`), custom file naming, **imgBB** integration (including permanent never-expire uploads), authenticated **webhook** uploads, Postman setup, schemas, and troubleshooting.
 
 ---
 
@@ -118,7 +118,7 @@ Behavior:
 Uploads the compressed/converted image via `POST https://api.imgbb.com/1/upload` (`multipart/form-data`, max **32 MiB** = `33,554,432` bytes).
 
 - **API Key Resolution:** Uses request `imgbb.apiKey` first if supplied; otherwise reads server `IMGBB_API_KEY`. If neither exists, responds `503 IMGBB_NOT_CONFIGURED`. Any error messages returned upstream automatically redact the API key before reaching the client.
-- **Expiration:** Uses `imgbb.expiration` (`60`–`15552000` seconds) or falls back to `IMGBB_DEFAULT_EXPIRATION`.
+- **Expiration / Never Expire:** Pass `imgbb.expiration` (`60`–`15552000` seconds) for auto-delete, or pass `0`, `null`, or `"never"` (or leave `IMGBB_DEFAULT_EXPIRATION` unset/0/`never` in `.env`) to omit `expiration` from the imgBB upload (`0`/`null`/`never` overrides any server-configured `IMGBB_DEFAULT_EXPIRATION`). Note: when `expiration` is omitted, imgBB falls back to your imgBB account settings default — ensure **"Auto delete image"** is set to **"Don't autodelete"** in your imgBB account settings (`15552000` seconds = 180 days is the max override accepted by imgBB's v1 API).
 - **Response Shape:**
 
 ```json
@@ -255,11 +255,11 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
 
 ## 10. Postman Setup & Troubleshooting
 
-1. **Method & URL:** Select **`POST`** and enter `http://localhost:3000/api/v1/process`.
+1. **Method & URL:** Select **`POST`** and enter `http://localhost:3000/api/v1/process` (`http://` locally, not `https://`).
 2. **Headers Tab:**
-   - `Content-Type: application/json`
    - `x-api-key: <your key from .env API_KEYS>` (or `Authorization: Bearer <key>`)
-3. **Body Tab:** Select **raw** -> **JSON**, for example:
+   - `Content-Type: application/json` (when sending raw JSON; Postman sets `multipart/form-data` automatically when choosing `form-data`).
+3. **Body Tab — Option A (`raw` -> `JSON`):**
    ```json
    {
      "url": "https://example.com/photo.png",
@@ -270,14 +270,18 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
      "output": "imgbb",
      "imgbb": {
        "apiKey": "OPTIONAL_CALLER_OWN_IMGBB_KEY",
-       "expiration": 3600
+       "expiration": 0
      }
    }
    ```
-4. **Common Postman Errors:**
-   - **`404 Not Found` / `405 METHOD_NOT_ALLOWED`:** You either hit `GET` instead of `POST`, or an older server build without trailing-slash/`405` support is still running on port `3000`. Stop the old process, rebuild (`npm run build`), and restart (`npm start` or `npm run dev`).
-   - **`503 SERVICE_UNAVAILABLE` / `503 IMGBB_NOT_CONFIGURED`:** Ensure `.env` exists in the project root with `API_KEYS` and `IMGBB_API_KEY`, then restart `npm start` / `npm run dev` so `src/server.ts` loads `.env` (`process.loadEnvFile`). Even without a server `IMGBB_API_KEY`, callers can pass their own `imgbb.apiKey` in the JSON body.
-   - **`401 UNAUTHORIZED`:** `x-api-key` or Bearer token doesn't match any value in `.env` `API_KEYS`.
+   *(Set `"expiration": 0` / `null` / `"never"` for permanent **never-expire** imgBB storage.)*
+4. **Body Tab — Option B (`form-data` direct file upload):**
+   Upload a binary image under key `file` (or `image`) plus optional text fields (`name`, `format`, `mode`, `output`, and JSON strings for `resize`, `options`, `imgbb`, `webhook`).
+5. **Common Postman Errors:**
+   - **`400 Bad Request` (e.g., `HTTP_PARSE_ERROR`, `BAD_REQUEST`, `INVALID_JSON`, `VALIDATION_ERROR`):** Standalone server (`src/server.ts`) emits structured JSON instead of blank 400 responses. Verify `http://` (not `https://`), no spaces/backslashes in URLs, valid header values without newlines, or `form-data` vs valid JSON. Formats also accept `"jpg"`/`"tif"` aliases and base64url characters.
+   - **`404 Not Found` / `405 METHOD_NOT_ALLOWED`:** Switch request method from `GET` to **`POST`**.
+   - **`503 SERVICE_UNAVAILABLE` / `503 IMGBB_NOT_CONFIGURED`:** Save `.env` at project root and restart local server (`npm run dev` or `npm run build && npm start`), or pass your own `imgbb.apiKey`.
+   - **`401 UNAUTHORIZED`:** Match `.env` `API_KEYS`.
 
 ---
 

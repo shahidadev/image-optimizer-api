@@ -139,6 +139,27 @@ describe('uploadToImgbb', () => {
         fetchFn: vi.fn(async () => new Response('gateway down', { status: 502 })) as unknown as typeof fetch,
       }),
     ).rejects.toMatchObject({ status: 502, code: 'IMGBB_UPLOAD_FAILED' });
+
+    for (const neverExp of [0, null] as const) {
+      const neverFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        const form = init?.body as FormData;
+        expect(form.has('expiration')).toBe(false);
+        return new Response(
+          JSON.stringify({ data: { id: 'perm', expiration: '0' }, success: true, status: 200 }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      });
+      const res = await uploadToImgbb({
+        buffer: Buffer.from('img'),
+        filename: 'perm.webp',
+        name: 'perm',
+        mimeType: 'image/webp',
+        apiKey: 'secret-key',
+        expiration: neverExp,
+        fetchFn: neverFetch as unknown as typeof fetch,
+      });
+      expect(res.success).toBe(true);
+    }
   });
 });
 

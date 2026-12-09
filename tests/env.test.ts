@@ -34,10 +34,14 @@ describe('loadEnv', () => {
     expect(low.imgbbDefaultExpiration).toBe(60);
     const high = loadEnv({ NODE_ENV: 'test', IMGBB_DEFAULT_EXPIRATION: '99999999' });
     expect(high.imgbbDefaultExpiration).toBe(15552000);
+    const neverNum = loadEnv({ NODE_ENV: 'test', IMGBB_DEFAULT_EXPIRATION: '0' });
+    expect(neverNum.imgbbDefaultExpiration).toBeUndefined();
+    const neverWord = loadEnv({ NODE_ENV: 'test', IMGBB_DEFAULT_EXPIRATION: 'never' });
+    expect(neverWord.imgbbDefaultExpiration).toBeUndefined();
   });
 
   it('loads missing env keys from .env via loadDotEnvIfPresent without overwriting existing env vars', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'imgstudio-env-'));
+    const dir = mkdtempSync(join(tmpdir(), 'imgopt-env-'));
     const envFile = join(dir, '.env');
     writeFileSync(envFile, 'TEST_DOTENV_A=from-file\nTEST_DOTENV_B=from-file-b\n', 'utf8');
 

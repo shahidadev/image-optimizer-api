@@ -1,14 +1,14 @@
 {
-  "name": "image-studio-api",
+  "name": "image-optimizer-api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "High-performance TypeScript Image Studio API & Playground powered by Hono, Sharp, and @jsquash/jxl for compression, resizing, WebP/AVIF/JXL/ICO conversion, imgBB CDN hosting, and authenticated webhooks.",
+  "description": "High-performance TypeScript Image Optimizer API & Playground powered by Hono, Sharp, and @jsquash/jxl for compression, resizing, WebP/AVIF/JXL/ICO conversion, imgBB CDN hosting, and authenticated webhooks.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/shahidadev/image-studio-api.git"
+    "url": "https://github.com/shahidadev/image-optimizer-api.git"
   },
-  "homepage": "https://github.com/shahidadev/image-studio-api#readme",
+  "homepage": "https://github.com/shahidadev/image-optimizer-api#readme",
   "keywords": [
     "image-compressor",
     "image-converter",

@@ -19,7 +19,7 @@ export async function uploadToImgbb(opts: {
   name: string;
   mimeType: string;
   apiKey: string;
-  expiration?: number;
+  expiration?: number | null;
   fetchFn?: typeof fetch;
 }): Promise<ImgbbApiResponse> {
   if (!opts.apiKey) {
@@ -39,7 +39,7 @@ export async function uploadToImgbb(opts: {
   form.append('image', new Blob([new Uint8Array(opts.buffer)], { type: opts.mimeType }), opts.filename);
   form.append('name', opts.name);
 
-  if (opts.expiration !== undefined) {
+  if (opts.expiration !== undefined && opts.expiration !== null && opts.expiration > 0) {
     const clamped = Math.min(15_552_000, Math.max(60, Math.round(opts.expiration)));
     form.append('expiration', String(clamped));
   }

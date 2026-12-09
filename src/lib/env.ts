@@ -56,8 +56,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   const imgbbApiKey = source.IMGBB_API_KEY?.trim() || undefined;
   let imgbbDefaultExpiration: number | undefined;
-  if (source.IMGBB_DEFAULT_EXPIRATION !== undefined && source.IMGBB_DEFAULT_EXPIRATION.trim() !== '') {
-    const rawExp = parsePositiveInt(source.IMGBB_DEFAULT_EXPIRATION, 3600, 'IMGBB_DEFAULT_EXPIRATION');
+  const rawDefaultExp = source.IMGBB_DEFAULT_EXPIRATION?.trim().toLowerCase();
+  if (rawDefaultExp !== undefined && rawDefaultExp !== '' && rawDefaultExp !== '0' && rawDefaultExp !== 'never') {
+    const rawExp = parsePositiveInt(rawDefaultExp, 3600, 'IMGBB_DEFAULT_EXPIRATION');
     imgbbDefaultExpiration = Math.min(15_552_000, Math.max(60, rawExp));
   }
 

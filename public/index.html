@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Image Studio — Compressor &amp; Converter</title>
+  <title>Image Optimizer API — Compress, Resize, Convert &amp; Deliver</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">Image Studio API &amp; Playground</div>
+      <div class="brand">Image Optimizer API &amp; Playground</div>
       <nav class="nav-links">
         <a href="/" class="active">Playground</a>
         <a href="/docs">API Docs</a>
@@ -19,8 +19,8 @@
 
   <main class="container">
     <div class="page-intro">
-      <h1>Image Compressor &amp; Converter</h1>
-      <p>Optimize, resize, rename, and convert images to WebP, AVIF, JPEG, PNG, GIF, TIFF, ICO, or JXL via the interactive demo or automated API.</p>
+      <h1>Image Optimizer, Converter &amp; Delivery API</h1>
+      <p>Compress, resize, rename, and convert images to WebP, AVIF, JXL, ICO, JPEG, PNG, GIF, or TIFF with direct imgBB hosting and custom webhook delivery.</p>
     </div>
 
     <div class="grid-2">
@@ -114,9 +114,12 @@
                 <input type="password" id="imgbbApiKey" maxlength="256" autocomplete="off" placeholder="Optional custom key (blank = server key)" />
               </label>
               <label class="field">
-                <span class="lbl">Expiration (seconds, optional)</span>
-                <input type="number" id="imgbbExpiration" min="60" max="15552000" placeholder="60 - 15552000 (blank = permanent)" />
+                <span class="lbl">Expiration (seconds, 60-15552000)</span>
+                <input type="number" id="imgbbExpiration" min="60" max="15552000" placeholder="60 - 15552000" disabled />
               </label>
+            </div>
+            <div class="checks" style="margin-top:0; margin-bottom:0;">
+              <label><input type="checkbox" id="imgbbNeverExpire" checked /> Never expire (permanent &mdash; overrides server default)</label>
             </div>
           </div>
 
@@ -166,7 +169,7 @@
             </label>
             <label class="field" id="webhookExtraFieldsWrap" style="margin-bottom:0;">
               <span class="lbl">Extra Form/JSON Fields (optional JSON object)</span>
-              <textarea id="webhookExtraFields" rows="2" placeholder='{"folder": "avatars", "source": "image-studio"}'></textarea>
+              <textarea id="webhookExtraFields" rows="2" placeholder='{"folder": "avatars", "source": "image-optimizer-api"}'></textarea>
             </label>
           </div>
 

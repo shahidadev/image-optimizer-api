@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>API Documentation — Image Studio API</title>
+  <title>API Documentation — Image Optimizer API</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">Image Studio API &amp; Playground</div>
+      <div class="brand">Image Optimizer API &amp; Playground</div>
       <nav class="nav-links">
         <a href="/">Playground</a>
         <a href="/docs" class="active">API Docs</a>
@@ -19,8 +19,8 @@
 
   <main class="container">
     <div class="page-intro">
-      <h1>Image Studio API Documentation</h1>
-      <p>REST API reference for <code>image-studio-api</code> — automated image compression, resizing, naming, format conversion (including <code>.ico</code> &amp; <code>.jxl</code>), <strong>imgBB</strong> hosting, and authenticated <strong>webhook</strong> uploads.</p>
+      <h1>Image Optimizer API Documentation</h1>
+      <p>REST API reference for <code>image-optimizer-api</code> — automated image compression, resizing, naming, format conversion (including <code>.ico</code> &amp; <code>.jxl</code>), <strong>imgBB</strong> hosting, and authenticated <strong>webhook</strong> uploads.</p>
     </div>
 
     <section class="card" style="margin-bottom: 1.25rem;">
@@ -93,7 +93,7 @@
         </thead>
         <tbody>
           <tr><td><code>imgbb.apiKey</code></td><td>string (1–256)</td><td><code>IMGBB_API_KEY</code> env</td><td>Optional per-request imgBB API key override (up to 32 MiB output upload). Output returns convenience URLs plus complete official JSON under <code>output.imgbb</code>.</td></tr>
-          <tr><td><code>imgbb.expiration</code></td><td>int (60–15552000)</td><td><code>IMGBB_DEFAULT_EXPIRATION</code></td><td>Optional auto-delete duration in seconds sent to imgBB.</td></tr>
+          <tr><td><code>imgbb.expiration</code></td><td>int (60–15552000) | <code>0</code> | <code>null</code> | <code>"never"</code></td><td><code>IMGBB_DEFAULT_EXPIRATION</code> (unset = permanent)</td><td>Auto-delete duration in seconds, or pass <code>0</code>, <code>null</code>, or <code>"never"</code> to omit <code>expiration</code> (permanent / never expire, even if server default is set).</td></tr>
           <tr><td><code>webhook.url</code></td><td>string (required)</td><td>—</td><td>Target <code>http(s)://</code> endpoint URL (SSRF-checked, redirects blocked).</td></tr>
           <tr><td><code>webhook.payloadFormat</code></td><td><code>multipart</code> | <code>binary</code> | <code>json</code></td><td><code>"multipart"</code></td><td><code>multipart</code> sends form-data; <code>binary</code> sends raw bytes + <code>X-Image-Filename</code>; <code>json</code> sends metadata + <code>base64</code>.</td></tr>
           <tr><td><code>webhook.method</code></td><td><code>POST</code> | <code>PUT</code></td><td><code>PUT</code> (binary) / <code>POST</code></td><td>HTTP method for calling your target endpoint.</td></tr>
@@ -131,10 +131,10 @@
 
       <h3>Postman Quick Setup &amp; Troubleshooting</h3>
       <ul>
-        <li><strong>Method &amp; URL:</strong> Set HTTP method to <strong><code>POST</code></strong> (not <code>GET</code>) and URL to <code>http://localhost:3000/api/v1/process</code>. Sending <code>GET</code> returns <code>405 METHOD_NOT_ALLOWED</code>.</li>
-        <li><strong>Headers Tab:</strong> Add <code>Content-Type: application/json</code> and <code>x-api-key: &lt;value from .env API_KEYS&gt;</code>.</li>
-        <li><strong>Body Tab:</strong> Choose <strong>raw</strong> &rarr; <strong>JSON</strong> and send valid JSON (with either <code>"base64"</code> or <code>"url"</code>).</li>
-        <li><strong>If you see <code>503 API keys are not configured</code> or <code>IMGBB_NOT_CONFIGURED</code>:</strong> Ensure <code>.env</code> is saved at project root and restart the local server (<code>npm run build &amp;&amp; npm start</code> or <code>npm run dev</code>). Callers without a server key can still pass their own <code>imgbb.apiKey</code> in JSON.</li>
+        <li><strong>Method &amp; URL:</strong> Set HTTP method to <strong><code>POST</code></strong> (not <code>GET</code>) and URL to <code>http://localhost:3000/api/v1/process</code> (use <code>http://</code>, not <code>https://</code> locally).</li>
+        <li><strong>Headers Tab:</strong> Add <code>x-api-key: &lt;value from .env API_KEYS&gt;</code> (plus <code>Content-Type: application/json</code> for raw JSON).</li>
+        <li><strong>Body Tab (2 supported modes):</strong> Send <strong>raw &rarr; JSON</strong> (with <code>"base64"</code> or <code>"url"</code>; pass <code>"expiration": 0</code> / <code>"never"</code> for permanent imgBB hosting), <strong>or</strong> choose <strong><code>form-data</code></strong> and upload an image under key <code>file</code> alongside fields like <code>format</code>, <code>output</code>, <code>name</code>, and JSON fields <code>resize</code> / <code>options</code> / <code>imgbb</code>.</li>
+        <li><strong>400 Bad Request diagnostics:</strong> All HTTP/URL/validation errors now return readable JSON (<code>HTTP_PARSE_ERROR</code>, <code>BAD_REQUEST</code>, <code>INVALID_JSON</code>, <code>VALIDATION_ERROR</code>). Check you are using <code>http://</code> locally without spaces/backslashes in URL paths and clean header syntax.</li>
       </ul>
 
       <h3>cURL (Convert to JXL &amp; Upload to imgBB with Server Key)</h3>

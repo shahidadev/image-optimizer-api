@@ -1,5 +1,17 @@
 import { z } from 'zod';
 
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const normalizeFormat = (val: unknown) => {
+  if (typeof val !== 'string') return val;
+  const lower = val.trim().toLowerCase();
+  if (lower === '') return undefined;
+  if (lower === 'jpg') return 'jpeg';
+  if (lower === 'tif') return 'tiff';
+  return lower;
+};
+
 const ResizeSchema = z
   .object({
     scalePercent: z.number().min(1).max(400).optional(),
@@ -40,20 +52,33 @@ const OptionsSchema = z
     icoSizes: z.array(z.number().int().min(1).max(256)).min(1).max(6).optional(),
     stripMetadata: z.boolean().optional(),
     autoOrient: z.boolean().optional(),
-    background: z
-      .string()
-      .trim()
-      .min(1)
-      .max(32)
-      .regex(/^(#[0-9a-f]{3,8}|rgb\([^)]+\)|rgba\([^)]+\)|[a-z]{3,20})$/i, 'Invalid background color format')
-      .optional(),
+    background: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(32)
+        .regex(/^(#[0-9a-f]{3,8}|rgb\([^)]+\)|rgba\([^)]+\)|[a-z]{3,20})$/i, 'Invalid background color format')
+        .optional(),
+    ),
   })
   .strict();
 
 const ImgbbSchema = z
   .object({
-    apiKey: z.string().trim().min(1).max(256).optional(),
-    expiration: z.number().int().min(60).max(15_552_000).optional(),
+    apiKey: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(256).optional()),
+    expiration: z.preprocess(
+      (val) => {
+        if (typeof val === 'string') {
+          const s = val.trim().toLowerCase();
+          if (s === '') return undefined;
+          if (s === 'never' || s === '0') return 0;
+        }
+        return val;
+      },
+      z.union([z.number().int().min(60).max(15_552_000), z.literal(0), z.null()]).optional(),
+    ),
   })
   .strict();
 
@@ -62,7 +87,7 @@ const WebhookSchema = z
     url: z.string().trim().min(1).max(2048),
     method: z.enum(['POST', 'PUT']).optional(),
     payloadFormat: z.enum(['multipart', 'binary', 'json']).optional().default('multipart'),
-    fileFieldName: z.string().trim().min(1).max(64).optional(),
+    fileFieldName: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(64).optional()),
     extraFields: z
       .record(z.string().min(1).max(64), z.string().max(4096))
       .refine((rec) => Object.keys(rec).length <= 20, 'Maximum 20 extraFields allowed')
@@ -71,21 +96,24 @@ const WebhookSchema = z
       .record(z.string().min(1).max(128), z.string().max(4096))
       .refine((rec) => Object.keys(rec).length <= 30, 'Maximum 30 headers allowed')
       .optional(),
-    cookie: z.string().max(4096).optional(),
+    cookie: z.preprocess(emptyToUndefined, z.string().max(4096).optional()),
     timeoutMs: z.number().int().min(1000).max(30_000).optional(),
   })
   .strict();
 
 const BaseProcessFields = {
-  base64: z.string().min(1).optional(),
-  url: z.string().trim().min(1).max(2048).optional(),
-  name: z.string().trim().min(1).max(128).optional(),
+  base64: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  url: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(2048).optional()),
+  name: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(128).optional()),
   output: z.enum(['base64', 'imgbb', 'webhook']).optional().default('base64'),
   includeDataUri: z.boolean().optional().default(false),
-  format: z
-    .enum(['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff', 'ico', 'jxl'])
-    .optional()
-    .default('auto'),
+  format: z.preprocess(
+    normalizeFormat,
+    z
+      .enum(['auto', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tiff', 'ico', 'jxl'])
+      .optional()
+      .default('auto'),
+  ),
   mode: z.enum(['auto', 'manual']).optional().default('auto'),
   resize: ResizeSchema.optional(),
   options: OptionsSchema.optional(),

@@ -51,8 +51,15 @@ function decodeBase64Input(raw: string, maxBytes: number): Buffer {
     payload = match[1];
   }
 
-  const cleaned = payload.replace(/\s+/g, '');
-  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+  let cleaned = payload.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const rem = cleaned.length % 4;
+  if (rem === 1) {
+    throw new ApiHttpError(400, 'INVALID_BASE64', 'Invalid base64 image payload');
+  }
+  if (rem > 0) {
+    cleaned = cleaned.padEnd(cleaned.length + (4 - rem), '=');
+  }
+  if (!cleaned || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
     throw new ApiHttpError(400, 'INVALID_BASE64', 'Invalid base64 image payload');
   }
 
@@ -86,11 +93,11 @@ function enforceContentLength(c: Context, maxImageBytes: number): void {
   }
 }
 
-async function readJsonBody(c: Context, maxImageBytes: number): Promise<unknown> {
+async function readBodyBytesCapped(c: Context, maxImageBytes: number): Promise<Buffer> {
   const maxJsonBytes = Math.ceil(maxImageBytes * 1.45) + 65_536;
   const body = c.req.raw.body;
   if (!body) {
-    throw new ApiHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON');
+    throw new ApiHttpError(400, 'INVALID_JSON', 'Request body is empty. Send JSON or multipart/form-data.');
   }
 
   const reader = body.getReader();
@@ -116,12 +123,77 @@ async function readJsonBody(c: Context, maxImageBytes: number): Promise<unknown>
     reader.releaseLock();
   }
 
+  return Buffer.concat(chunks, total);
+}
+
+async function readJsonBody(c: Context, maxImageBytes: number): Promise<unknown> {
+  const rawBytes = await readBodyBytesCapped(c, maxImageBytes);
   try {
-    const text = Buffer.concat(chunks, total).toString('utf8');
+    const text = rawBytes.toString('utf8').replace(/^\uFEFF/, '');
     return JSON.parse(text);
   } catch {
-    throw new ApiHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON');
+    throw new ApiHttpError(
+      400,
+      'INVALID_JSON',
+      'Request body must be valid JSON (or multipart/form-data with a file field).',
+    );
   }
+}
+
+async function readProcessBody(c: Context, maxImageBytes: number): Promise<unknown> {
+  const contentType = c.req.header('content-type') || '';
+  if (!contentType.toLowerCase().includes('multipart/form-data')) {
+    return readJsonBody(c, maxImageBytes);
+  }
+
+  const rawBytes = await readBodyBytesCapped(c, maxImageBytes);
+  let form: FormData;
+  try {
+    form = await new Request('http://internal.invalid', {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: new Uint8Array(rawBytes),
+    }).formData();
+  } catch {
+    throw new ApiHttpError(400, 'INVALID_JSON', 'Malformed multipart/form-data request body');
+  }
+
+  const out: Record<string, unknown> = {};
+  const fileEntry = form.get('file') ?? form.get('image');
+  if (fileEntry && typeof fileEntry !== 'string' && typeof fileEntry.arrayBuffer === 'function') {
+    const fileBuf = Buffer.from(await fileEntry.arrayBuffer());
+    if (fileBuf.length > maxImageBytes) {
+      throw new ApiHttpError(413, 'PAYLOAD_TOO_LARGE', `Uploaded file exceeds max size of ${maxImageBytes} bytes`);
+    }
+    if (fileBuf.length > 0) {
+      out.base64 = fileBuf.toString('base64');
+    }
+  }
+
+  for (const key of ['base64', 'url', 'name', 'output', 'format', 'mode'] as const) {
+    const v = form.get(key);
+    if (typeof v === 'string' && v.trim() !== '' && !(key === 'base64' && out.base64)) {
+      out[key] = v;
+    }
+  }
+
+  const incUri = form.get('includeDataUri');
+  if (typeof incUri === 'string' && incUri.trim() !== '') {
+    out.includeDataUri = incUri.trim().toLowerCase() === 'true' || incUri.trim() === '1';
+  }
+
+  for (const jsonKey of ['resize', 'options', 'imgbb', 'webhook'] as const) {
+    const v = form.get(jsonKey);
+    if (typeof v === 'string' && v.trim() !== '') {
+      try {
+        out[jsonKey] = JSON.parse(v);
+      } catch {
+        throw new ApiHttpError(400, 'INVALID_JSON', `Form field '${jsonKey}' must contain valid JSON`);
+      }
+    }
+  }
+
+  return out;
 }
 
 export function createApp(deps: CreateAppDeps = {}): Hono {
@@ -255,13 +327,18 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
       if (!apiKey) {
         throw new ApiHttpError(503, 'IMGBB_NOT_CONFIGURED', 'imgBB API key is not configured');
       }
+      const requestedExp = payload.imgbb?.expiration;
+      const effectiveExp =
+        requestedExp === 0 || requestedExp === null
+          ? undefined
+          : (requestedExp ?? config.imgbbDefaultExpiration);
       const imgbbRes = await uploadToImgbb({
         buffer: result.buffer,
         filename: result.filename,
         name: result.name,
         mimeType: result.mimeType,
         apiKey,
-        expiration: payload.imgbb?.expiration ?? config.imgbbDefaultExpiration,
+        expiration: effectiveExp,
         fetchFn: deps.fetchFn,
       });
       const data = imgbbRes.data as {
@@ -338,7 +415,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     }
 
     enforceContentLength(c, config.maxImageBytes);
-    const raw = await readJsonBody(c, config.maxImageBytes);
+    const raw = await readProcessBody(c, config.maxImageBytes);
     const parsed = ProcessInputSchema.safeParse(raw);
     if (!parsed.success) {
       throw new ApiHttpError(

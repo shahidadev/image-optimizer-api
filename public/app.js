@@ -25,6 +25,8 @@
   const outputType = $('outputType');
   const base64Panel = $('base64Panel');
   const imgbbPanel = $('imgbbPanel');
+  const imgbbNeverExpire = $('imgbbNeverExpire');
+  const imgbbExpiration = $('imgbbExpiration');
   const webhookPanel = $('webhookPanel');
   const webhookPayloadFormat = $('webhookPayloadFormat');
   const webhookMethod = $('webhookMethod');
@@ -79,6 +81,7 @@
     base64Panel.classList.toggle('hidden', out !== 'base64');
     imgbbPanel.classList.toggle('hidden', out !== 'imgbb');
     webhookPanel.classList.toggle('hidden', out !== 'webhook');
+    imgbbExpiration.disabled = imgbbNeverExpire.checked;
 
     const pf = webhookPayloadFormat.value;
     webhookFileFieldWrap.classList.toggle('hidden', pf !== 'multipart');
@@ -111,6 +114,7 @@
   modeSelect.addEventListener('change', syncConditionalPanels);
   formatSelect.addEventListener('change', syncConditionalPanels);
   outputType.addEventListener('change', syncConditionalPanels);
+  imgbbNeverExpire.addEventListener('change', syncConditionalPanels);
   webhookPayloadFormat.addEventListener('change', () => {
     webhookMethod.value = webhookPayloadFormat.value === 'binary' ? 'PUT' : 'POST';
     syncConditionalPanels();
@@ -236,7 +240,11 @@
       const key = $('imgbbApiKey').value.trim();
       const exp = numOrUndefined('imgbbExpiration');
       if (key) imgbb.apiKey = key;
-      if (exp !== undefined) imgbb.expiration = Math.round(exp);
+      if (imgbbNeverExpire.checked) {
+        imgbb.expiration = 0;
+      } else if (exp !== undefined) {
+        imgbb.expiration = Math.round(exp);
+      }
       if (Object.keys(imgbb).length > 0) {
         payload.imgbb = imgbb;
       }

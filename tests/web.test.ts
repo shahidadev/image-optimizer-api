@@ -59,6 +59,7 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(indexHtml).toContain('icoSizes');
     expect(indexHtml).toContain('imageName');
     expect(indexHtml).toContain('value="imgbb"');
+    expect(indexHtml).toContain('imgbbNeverExpire');
     expect(indexHtml).toContain('value="webhook"');
     expect(indexHtml).toContain('webhookUrl');
     expect(indexHtml).toContain('webhookHeaders');
@@ -137,13 +138,18 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(docMd).toContain('encode:webp');
 
     const pkgJson = JSON.parse(readText('package.json')) as { name: string };
-    expect(pkgJson.name).toBe('image-studio-api');
+    expect(pkgJson.name).toBe('image-optimizer-api');
 
-    expect(readmeMd).toContain('https://github.com/shahidadev/image-studio-api');
+    expect(readmeMd).toContain('https://github.com/shahidadev/image-optimizer-api');
     expect(readmeMd).toContain('vercel.com/new/clone');
     expect(readmeMd).toContain('Postman');
     expect(readmeMd).toContain('apiKey');
+    expect(readmeMd).toContain('form-data');
     expect(docsHtml).toContain('Postman');
     expect(docMd).toContain('Postman');
+
+    for (const content of [docsHtml, readmeMd, docMd, readText('public/index.html'), readText('public/app.js')]) {
+      expect(content).not.toMatch(/image-studio-api|Image Studio/i);
+    }
   });
 });

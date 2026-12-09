@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import { createRequire } from 'node:module';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { AppConfig } from '../src/lib/env.js';
+import { createStandaloneServer } from '../src/server.js';
 
 const require = createRequire(import.meta.url);
 
@@ -555,5 +557,125 @@ describe('HTTP API', () => {
     expect(slashJson.ok).toBe(true);
     expect(slashJson.output.type).toBe('imgbb');
     expect(slashJson.output.url).toBe('https://i.ibb.co/abc123/test.webp');
+  });
+
+  it('supports imgBB never-expire overrides (0, null, "never"), forgiving Postman inputs (multipart form-data, jpg alias, base64url, BOM, empty optional strings), and non-blank standalone 400 JSON errors', async () => {
+    const png = await sharp({
+      create: { width: 20, height: 20, channels: 3, background: { r: 40, g: 160, b: 210 } },
+    })
+      .png()
+      .toBuffer();
+
+    const imgbbFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const form = init?.body as FormData;
+      expect(form.has('expiration')).toBe(false);
+      return new Response(
+        JSON.stringify({
+          data: {
+            id: 'perm1',
+            url: 'https://i.ibb.co/perm1/out.webp',
+            display_url: 'https://i.ibb.co/perm1/out.webp',
+            url_viewer: 'https://ibb.co/perm1',
+            delete_url: 'https://ibb.co/perm1/del',
+            expiration: '0',
+          },
+          success: true,
+          status: 200,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const app = createApp({
+      config: makeTestConfig({ imgbbDefaultExpiration: 3600 }),
+      fetchFn: imgbbFetch as unknown as typeof fetch,
+    });
+
+    for (const expOverride of [0, null, 'never']) {
+      const res = await app.request('/api/v1/process', {
+        method: 'POST',
+        headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          base64: png.toString('base64'),
+          format: 'webp',
+          output: 'imgbb',
+          imgbb: { expiration: expOverride },
+        }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // UTF-8 BOM + format 'jpg' alias + empty optional strings + base64url
+    const b64Url = png.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const bomAliasRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body:
+        '\uFEFF' +
+        JSON.stringify({
+          base64: b64Url,
+          url: '',
+          name: '',
+          format: 'jpg',
+          output: 'base64',
+        }),
+    });
+    expect(bomAliasRes.status).toBe(200);
+    const bomJson = (await bomAliasRes.json()) as { output: { format: string; name: string } };
+    expect(bomJson.output.format).toBe('jpeg');
+    expect(bomJson.output.name).toBe('processed');
+
+    // Postman multipart/form-data file upload
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'photo.png');
+    form.append('format', 'webp');
+    form.append('name', 'postman-file');
+    form.append('output', 'imgbb');
+    form.append('imgbb', JSON.stringify({ expiration: 0 }));
+    const mpRes = await app.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key' },
+      body: form,
+    });
+    expect(mpRes.status).toBe(200);
+    const mpJson = (await mpRes.json()) as { output: { filename: string; type: string } };
+    expect(mpJson.output.filename).toBe('postman-file.webp');
+    expect(mpJson.output.type).toBe('imgbb');
+
+    // Standalone HTTP server never returns blank 400 bodies on parser or RequestError paths
+    const server = createStandaloneServer(makeTestConfig());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+
+    const sendRaw = (payload: string) =>
+      new Promise<string>((resolve) => {
+        const sock = net.connect(addr.port, '127.0.0.1', () => sock.write(payload));
+        let out = '';
+        sock.on('data', (d) => {
+          out += d.toString('utf8');
+        });
+        sock.on('end', () => resolve(out));
+        setTimeout(() => {
+          sock.destroy();
+          resolve(out);
+        }, 500);
+      });
+
+    try {
+      const backslashRaw = await sendRaw(
+        'POST /api/v1/process\\ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n',
+      );
+      expect(backslashRaw).toContain('400 Bad Request');
+      expect(backslashRaw).toContain('"code":"BAD_REQUEST"');
+
+      const badHeaderRaw = await sendRaw(
+        'POST /api/v1/process HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Bad : oops\r\nContent-Length: 2\r\n\r\n{}',
+      );
+      expect(badHeaderRaw).toContain('400 Bad Request');
+      expect(badHeaderRaw).toContain('"code":"HTTP_PARSE_ERROR"');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
