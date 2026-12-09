@@ -30,8 +30,9 @@ This document provides the full engineering reference for **Image Optimizer API*
 | --- | --- | --- | --- | --- |
 | `/` | `GET` | Public | — | Interactive Demo Playground UI |
 | `/docs` | `GET` | Public | — | Interactive HTML API Reference |
-| `/health` | `GET` | Public | — | JSON service status and limits |
-| `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, expiresAt, svgDataUri }` (`Cache-Control: no-store`) |
+| `/health` / `/api/health` | `GET` | Public | — | JSON service status and limits |
+| `/api` / `/api/v1` | `GET` | Public | — | JSON API route directory & quick discovery |
+| `/api/demo/challenge` | `GET` | Public | — | Issues `{ token, expiresAt, svgDataUri, imgbbServerConfigured }` (`Cache-Control: no-store`) |
 | `/api/demo/process` | `POST` | Challenge + Honeypot | `DEMO_MAX_IMAGE_BYTES` (10 MB default) | Demo processing endpoint with rate limits |
 | `POST /api/v1/process` (or `/`) | `POST` | `x-api-key` or `Authorization: Bearer` | `MAX_IMAGE_BYTES` (25 MB default) | Authenticated production processing API (non-POST returns `405`) |
 
@@ -117,7 +118,7 @@ Behavior:
 
 Uploads the compressed/converted image via `POST https://api.imgbb.com/1/upload` (`multipart/form-data`, max **32 MiB** = `33,554,432` bytes).
 
-- **API Key Resolution:** Uses request `imgbb.apiKey` first if supplied; otherwise reads server `IMGBB_API_KEY`. If neither exists, responds `503 IMGBB_NOT_CONFIGURED`. Any error messages returned upstream automatically redact the API key before reaching the client.
+- **API Key Resolution:** Uses request `imgbb.apiKey` first if supplied; otherwise reads server `IMGBB_API_KEY`. Validated **before** image fetch/decode/processing — if neither exists, immediately responds `503 IMGBB_NOT_CONFIGURED` without wasting CPU or bandwidth. Any error messages returned upstream automatically redact the API key before reaching the client.
 - **Expiration / Never Expire:** Pass `imgbb.expiration` (`60`–`15552000` seconds) for auto-delete, or pass `0`, `null`, or `"never"` (or leave `IMGBB_DEFAULT_EXPIRATION` unset/0/`never` in `.env`) to omit `expiration` from the imgBB upload (`0`/`null`/`never` overrides any server-configured `IMGBB_DEFAULT_EXPIRATION`). Note: when `expiration` is omitted, imgBB falls back to your imgBB account settings default — ensure **"Auto delete image"** is set to **"Don't autodelete"** in your imgBB account settings (`15552000` seconds = 180 days is the max override accepted by imgBB's v1 API).
 - **Response Shape:**
 

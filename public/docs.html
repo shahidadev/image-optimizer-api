@@ -30,7 +30,8 @@
           <tr><th>Method &amp; Path</th><th>Auth</th><th>Purpose</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>GET /health</code></td><td>Public</td><td>Service health &amp; active byte/pixel limits.</td></tr>
+          <tr><td><code>GET /health</code> / <code>GET /api/health</code></td><td>Public</td><td>Service health &amp; active byte/pixel limits.</td></tr>
+          <tr><td><code>GET /api</code> / <code>GET /api/v1</code></td><td>Public</td><td>API discovery directory listing supported endpoints.</td></tr>
           <tr><td><code>GET /api/demo/challenge</code></td><td>Public</td><td>Generates a stateless HMAC-signed SVG math puzzle for the homepage demo.</td></tr>
           <tr><td><code>POST /api/demo/process</code></td><td>Challenge + Honeypot</td><td>Public demo endpoint used exclusively by the browser playground (rate-limited per IP, same image capabilities as v1).</td></tr>
           <tr><td><code>POST /api/v1/process</code></td><td>API Key (<code>x-api-key</code> or Bearer)</td><td>Production endpoint for automated scripts, backends, and cross-origin web apps.</td></tr>

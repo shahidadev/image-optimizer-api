@@ -80,6 +80,7 @@ describe('public static pages, root docs & zero secret leakage', () => {
     expect(appJs).toContain('icoSizes');
     expect(appJs).toContain('imageName');
     expect(appJs).toContain('imgbb');
+    expect(appJs).toContain('imgbbServerConfigured');
     expect(appJs).toContain('webhook');
     expect(appJs).toContain('payloadFormat');
 

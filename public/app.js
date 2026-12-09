@@ -5,6 +5,7 @@
   let fileBase64 = '';
   let fileMime = '';
   let challengeToken = '';
+  let imgbbServerConfigured = true;
   let lastResult = null;
 
   const tabBtns = document.querySelectorAll('[data-input-tab]');
@@ -25,6 +26,8 @@
   const outputType = $('outputType');
   const base64Panel = $('base64Panel');
   const imgbbPanel = $('imgbbPanel');
+  const imgbbKeyNotice = $('imgbbKeyNotice');
+  const imgbbApiKey = $('imgbbApiKey');
   const imgbbNeverExpire = $('imgbbNeverExpire');
   const imgbbExpiration = $('imgbbExpiration');
   const webhookPanel = $('webhookPanel');
@@ -82,6 +85,10 @@
     imgbbPanel.classList.toggle('hidden', out !== 'imgbb');
     webhookPanel.classList.toggle('hidden', out !== 'webhook');
     imgbbExpiration.disabled = imgbbNeverExpire.checked;
+    imgbbKeyNotice.classList.toggle(
+      'hidden',
+      !(out === 'imgbb' && !imgbbServerConfigured && !imgbbApiKey.value.trim()),
+    );
 
     const pf = webhookPayloadFormat.value;
     webhookFileFieldWrap.classList.toggle('hidden', pf !== 'multipart');
@@ -94,8 +101,12 @@
       const data = await res.json();
       if (!res.ok || !data?.svgDataUri) throw new Error('Failed to load challenge');
       challengeToken = data.token;
+      if (typeof data.imgbbServerConfigured === 'boolean') {
+        imgbbServerConfigured = data.imgbbServerConfigured;
+      }
       challengeImg.src = data.svgDataUri;
       challengeAnswer.value = '';
+      syncConditionalPanels();
     } catch {
       showError('Could not load human verification puzzle. Click New Puzzle to retry.');
     }
@@ -115,6 +126,7 @@
   formatSelect.addEventListener('change', syncConditionalPanels);
   outputType.addEventListener('change', syncConditionalPanels);
   imgbbNeverExpire.addEventListener('change', syncConditionalPanels);
+  imgbbApiKey.addEventListener('input', syncConditionalPanels);
   webhookPayloadFormat.addEventListener('change', () => {
     webhookMethod.value = webhookPayloadFormat.value === 'binary' ? 'PUT' : 'POST';
     syncConditionalPanels();
@@ -237,7 +249,10 @@
 
     if (outputType.value === 'imgbb') {
       const imgbb = {};
-      const key = $('imgbbApiKey').value.trim();
+      const key = imgbbApiKey.value.trim();
+      if (!imgbbServerConfigured && !key) {
+        throw new Error('Server imgBB key is not configured. Please enter your own imgBB API key.');
+      }
       const exp = numOrUndefined('imgbbExpiration');
       if (key) imgbb.apiKey = key;
       if (imgbbNeverExpire.checked) {

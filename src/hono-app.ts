@@ -265,8 +265,8 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     );
   });
 
-  app.get('/health', (c) => {
-    return c.json({
+  const healthHandler = (c: Context) =>
+    c.json({
       ok: true,
       limits: {
         maxImageBytes: config.maxImageBytes,
@@ -274,7 +274,24 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
         maxInputPixels: config.maxInputPixels,
       },
     });
-  });
+  app.get('/health', healthHandler);
+  app.get('/api/health', healthHandler);
+
+  const apiIndexHandler = (c: Context) =>
+    c.json({
+      ok: true,
+      name: 'image-optimizer-api',
+      endpoints: {
+        process: 'POST /api/v1/process',
+        demoChallenge: 'GET /api/demo/challenge',
+        demoProcess: 'POST /api/demo/process',
+        health: 'GET /health',
+        docs: 'GET /docs',
+      },
+    });
+  for (const apiPath of ['/api', '/api/', '/api/v1', '/api/v1/']) {
+    app.get(apiPath, apiIndexHandler);
+  }
 
   const publicAssets: Record<string, { file: string; contentType: string; cacheControl: string }> = {
     '/': { file: 'index.html', contentType: 'text/html; charset=utf-8', cacheControl: 'no-cache' },
@@ -303,10 +320,25 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
 
   app.get('/api/demo/challenge', (c) => {
     c.header('Cache-Control', 'no-store');
-    return c.json(challengeService.createChallenge());
+    return c.json({
+      ...challengeService.createChallenge(),
+      imgbbServerConfigured: Boolean(config.imgbbApiKey),
+    });
   });
 
   async function runProcessPipeline(payload: ProcessPayload, maxBytes: number) {
+    let resolvedImgbbKey: string | undefined;
+    if (payload.output === 'imgbb') {
+      resolvedImgbbKey = payload.imgbb?.apiKey?.trim() || config.imgbbApiKey;
+      if (!resolvedImgbbKey) {
+        throw new ApiHttpError(
+          503,
+          'IMGBB_NOT_CONFIGURED',
+          'imgBB API key is not configured on the server. Pass your own key in "imgbb": { "apiKey": "YOUR_KEY" }.',
+        );
+      }
+    }
+
     const inputBuffer = payload.base64
       ? decodeBase64Input(payload.base64, maxBytes)
       : (
@@ -352,10 +384,6 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
     };
 
     if (payload.output === 'imgbb') {
-      const apiKey = payload.imgbb?.apiKey?.trim() || config.imgbbApiKey;
-      if (!apiKey) {
-        throw new ApiHttpError(503, 'IMGBB_NOT_CONFIGURED', 'imgBB API key is not configured');
-      }
       const requestedExp = payload.imgbb?.expiration;
       const effectiveExp =
         requestedExp === 0 || requestedExp === null
@@ -366,7 +394,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
         filename: result.filename,
         name: result.name,
         mimeType: result.mimeType,
-        apiKey,
+        apiKey: resolvedImgbbKey!,
         expiration: effectiveExp,
         fetchFn: deps.fetchFn,
       });
@@ -531,6 +559,22 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
   };
   app.all('/api/demo/process', demoMethodNotAllowed);
   app.all('/api/demo/process/', demoMethodNotAllowed);
+
+  app.notFound((c) => {
+    if (c.req.path.startsWith('/api')) {
+      return c.json(
+        {
+          ok: false,
+          error: {
+            code: 'NOT_FOUND',
+            message: `Route ${c.req.method} ${c.req.path} not found. Main endpoint is POST /api/v1/process (see /docs).`,
+          },
+        },
+        404,
+      );
+    }
+    return c.text('404 Not Found', 404);
+  });
 
   return app;
 }

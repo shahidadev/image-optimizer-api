@@ -63,6 +63,25 @@ describe('HTTP API', () => {
     const css = await app.request('/styles.css');
     expect(css.status).toBe(200);
     expect(css.headers.get('content-type')).toContain('text/css');
+
+    const apiHealth = await app.request('/api/health');
+    expect(apiHealth.status).toBe(200);
+    expect((await apiHealth.json()).ok).toBe(true);
+
+    for (const apiIndexPath of ['/api', '/api/', '/api/v1', '/api/v1/']) {
+      const idxRes = await app.request(apiIndexPath);
+      expect(idxRes.status).toBe(200);
+      const idxJson = (await idxRes.json()) as { ok: boolean; endpoints: { process: string } };
+      expect(idxJson.ok).toBe(true);
+      expect(idxJson.endpoints.process).toBe('POST /api/v1/process');
+    }
+
+    const unknownApi = await app.request('/api/unknown-route');
+    expect(unknownApi.status).toBe(404);
+    const unknownJson = (await unknownApi.json()) as { ok: boolean; error: { code: string; message: string } };
+    expect(unknownJson.ok).toBe(false);
+    expect(unknownJson.error.code).toBe('NOT_FOUND');
+    expect(unknownJson.error.message).toContain('/api/v1/process');
   });
 
   it('rejects missing/invalid API key with 401 and empty API_KEYS config with 503', async () => {
@@ -257,13 +276,33 @@ describe('HTTP API', () => {
     expect(body.output.url).toBe('https://i.ibb.co/xyz/banner.avif');
     expect(body.output.imgbb).toEqual(officialImgbb);
 
-    const noKeyApp = createApp({ config: makeTestConfig({ imgbbApiKey: undefined }) });
-    const res503 = await noKeyApp.request('/api/v1/process', {
+    const neverCalledFetch = vi.fn();
+    const noKeyApp = createApp({
+      config: makeTestConfig({ imgbbApiKey: undefined }),
+      lookupFn: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchFn: neverCalledFetch as unknown as typeof fetch,
+    });
+    const res503Url = await noKeyApp.request('/api/v1/process', {
       method: 'POST',
       headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
-      body: JSON.stringify({ base64: png.toString('base64'), output: 'imgbb' }),
+      body: JSON.stringify({ url: 'https://cdn.example.com/100/in.png', output: 'imgbb' }),
     });
-    expect(res503.status).toBe(503);
+    expect(res503Url.status).toBe(503);
+    const errUrl = (await res503Url.json()) as { error: { code: string } };
+    expect(errUrl.error.code).toBe('IMGBB_NOT_CONFIGURED');
+    expect(neverCalledFetch).not.toHaveBeenCalled();
+
+    const res503BadInput = await noKeyApp.request('/api/v1/process', {
+      method: 'POST',
+      headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: '!!!invalid-base64!!!', output: 'imgbb' }),
+    });
+    expect(res503BadInput.status).toBe(503);
+
+    const noKeyChal = (await (await noKeyApp.request('/api/demo/challenge')).json()) as {
+      imgbbServerConfigured: boolean;
+    };
+    expect(noKeyChal.imgbbServerConfigured).toBe(false);
   });
 
   it('supports webhook uploads, ico/jxl outputs, name sanitization, and full /api/demo/process parity', async () => {
