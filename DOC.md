@@ -55,7 +55,9 @@ This document provides the full engineering reference for **Image Optimizer API*
 | `output` | `string` | Default `"base64"` | One of `"base64"`, `"imgbb"`, `"webhook"`. |
 | `includeDataUri` | `boolean` | Default `false` | When `output: "base64"`, adds `output.dataUri`. |
 | `format` | `string` | Default `"auto"` | `"auto"`, `"webp"`, `"avif"`, `"jxl"`, `"ico"`, `"jpeg"`, `"png"`, `"gif"`, `"tiff"`. |
-| `mode` | `string` | Default `"auto"` | `"auto"` (smart optimization; honors `resize` and `options.targetSizeKb`) or `"manual"` (full encoder controls). |
+| `mode` | `string` | Default `"auto"` | `"auto"` (smart optimization; honors `quality`, `resize`, and `targetSizeKb`) or `"manual"` (full encoder controls). |
+| `quality` | `int` (`1–100`) | Format-tuned default | Top-level shorthand for `options.quality` (works in both `auto` & `manual` JSON and `form-data`). Must match `options.quality` if both supplied. |
+| `targetSizeKb` | `number` (`> 0`) | Optional | Top-level shorthand for `options.targetSizeKb` (`10–95%` binary search, or `10–quality%` when `quality` is also set). |
 | `resize` | `object` | Optional | Resize configuration (cannot be combined with `options.icoSizes`). |
 | `options` | `object` | Optional | Encoder & format-specific settings. |
 | `imgbb` | `object` | Optional (only when `output: "imgbb"`) | `{ apiKey?, expiration? }`. |
@@ -72,8 +74,8 @@ This document provides the full engineering reference for **Image Optimizer API*
 
 | Option | Type / Range | Applicable Formats & Behavior |
 | --- | --- | --- |
-| `quality` | int `1–100` | Lossy quality for JPEG, WebP, AVIF, JXL, and palette formats. |
-| `targetSizeKb` | number `> 0` (`<= 100000`) | Iteratively tunes quality (`25–95`) to meet KB budget (reported in `applied.targetSizeReached`). |
+| `quality` | int `1–100` | Explicit quality `%` across JPEG, WebP, AVIF, JXL, PNG/ICO (auto-enables `palette: true` unless `lossless: true`), GIF (scales palette `colours`), and TIFF (uses `webp` compression unless `tiffCompression` / `lossless` set). Acts as ceiling when combined with `targetSizeKb`. |
+| `targetSizeKb` | number `> 0` (`<= 100000`) | Iteratively tunes quality (`10–95%`, or `10–quality%` ceiling when `quality` is set) to meet KB budget (reported in `applied.targetSizeReached`). |
 | `icoSizes` | `number[]` (1–6 ints, `1–256`) | Encodes multi-frame PNG-in-ICO favicon cleanly (valid only with `format: "ico"` and without `resize`). |
 | `lossless` | boolean | Enables lossless compression (WebP, AVIF, PNG, JXL). |
 | `nearLossless` | boolean | WebP near-lossless quantization mode. |
@@ -276,7 +278,7 @@ On HTTP `2xx` (`res.ok`; all `3xx` redirects fail with `502 WEBHOOK_REDIRECT_BLO
    ```
    *(Set `"expiration": 0` / `null` / `"never"` for permanent **never-expire** imgBB storage.)*
 4. **Body Tab — Option B (`form-data` direct file upload):**
-   Upload a binary image under key `file` (or `image`) plus optional text fields (`name`, `format`, `mode`, `output`, and JSON strings for `resize`, `options`, `imgbb`, `webhook`).
+   Upload a binary image under key `file` (or `image`) plus optional text fields (`name`, `format`, `mode`, `quality`, `targetSizeKb`, `output`, and JSON strings for `resize`, `options`, `imgbb`, `webhook`).
 5. **Common Postman Errors:**
    - **`400 Bad Request` (e.g., `HTTP_PARSE_ERROR`, `BAD_REQUEST`, `INVALID_JSON`, `VALIDATION_ERROR`):** Standalone server (`src/local-server.ts`) emits structured JSON instead of blank 400 responses. Verify `http://` (not `https://`), no spaces/backslashes in URLs, valid header values without newlines, or `form-data` vs valid JSON. Formats also accept `"jpg"`/`"tif"` aliases and base64url characters.
    - **`404 Not Found` / `405 METHOD_NOT_ALLOWED`:** Switch request method from `GET` to **`POST`**.

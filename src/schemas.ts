@@ -115,6 +115,8 @@ const BaseProcessFields = {
       .default('auto'),
   ),
   mode: z.enum(['auto', 'manual']).optional().default('auto'),
+  quality: z.number().int().min(1).max(100).optional(),
+  targetSizeKb: z.number().positive().max(100_000).optional(),
   resize: ResizeSchema.optional(),
   options: OptionsSchema.optional(),
   imgbb: ImgbbSchema.optional(),
@@ -127,13 +129,38 @@ function validateProcessCrossFields(
     url?: string;
     output?: 'base64' | 'imgbb' | 'webhook';
     format?: string;
+    quality?: number;
+    targetSizeKb?: number;
     resize?: { scalePercent?: number; width?: number; height?: number };
-    options?: { icoSizes?: number[] };
+    options?: { quality?: number; targetSizeKb?: number; icoSizes?: number[] };
     imgbb?: unknown;
     webhook?: unknown;
   },
   ctx: z.RefinementCtx,
 ): void {
+  if (
+    val.quality !== undefined &&
+    val.options?.quality !== undefined &&
+    val.quality !== val.options.quality
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Top-level quality conflicts with options.quality',
+      path: ['quality'],
+    });
+  }
+
+  if (
+    val.targetSizeKb !== undefined &&
+    val.options?.targetSizeKb !== undefined &&
+    val.targetSizeKb !== val.options.targetSizeKb
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Top-level targetSizeKb conflicts with options.targetSizeKb',
+      path: ['targetSizeKb'],
+    });
+  }
   const hasBase64 = val.base64 !== undefined && val.base64.trim().length > 0;
   const hasUrl = val.url !== undefined && val.url.trim().length > 0;
   if (hasBase64 === hasUrl) {

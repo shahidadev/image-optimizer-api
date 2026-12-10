@@ -765,6 +765,52 @@ describe('HTTP API', () => {
       expect(postRootRes.headers.get('access-control-allow-origin')).toBe('*');
       const postRootJson = (await postRootRes.json()) as { ok: boolean; error: { code: string } };
       expect(postRootJson.error.code).toBe('NOT_FOUND');
+
+      // Top-level quality & targetSizeKb shorthands in JSON and multipart/form-data
+      const shorthandRes = await app.request('/api/v1/process', {
+        method: 'POST',
+        headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          base64: png.toString('base64'),
+          format: 'jpeg',
+          mode: 'auto',
+          quality: 68,
+          targetSizeKb: 250,
+        }),
+      });
+      expect(shorthandRes.status).toBe(200);
+      const shorthandJson = (await shorthandRes.json()) as {
+        applied: { targetSizeReached?: boolean; params: { quality?: number } };
+      };
+      expect(shorthandJson.applied.targetSizeReached).toBe(true);
+      expect(shorthandJson.applied.params.quality).toBe(68);
+
+      const mpQualityForm = new FormData();
+      mpQualityForm.append('file', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'q.png');
+      mpQualityForm.append('format', 'webp');
+      mpQualityForm.append('quality', '55');
+      mpQualityForm.append('targetSizeKb', '100');
+      const mpQRes = await app.request('/api/v1/process', {
+        method: 'POST',
+        headers: { 'x-api-key': 'valid-secret-key' },
+        body: mpQualityForm,
+      });
+      expect(mpQRes.status).toBe(200);
+      const mpQJson = (await mpQRes.json()) as {
+        applied: { params: { quality?: number } };
+      };
+      expect(mpQJson.applied.params.quality).toBe(55);
+
+      const conflictRes = await app.request('/api/v1/process', {
+        method: 'POST',
+        headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          base64: png.toString('base64'),
+          quality: 60,
+          options: { quality: 80 },
+        }),
+      });
+      expect(conflictRes.status).toBe(400);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

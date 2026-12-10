@@ -24,7 +24,7 @@
 Most image microservices force you to compromise: they compress OR upload, break on Vercel's 4.5 MB payload cap, lack `.jxl`/`.ico` support, or leak private keys into frontend bundles. **`image-optimizer-api`** solves all of that in one fast, strictly validated TypeScript service:
 
 1. **Works Cleanly on Free-Tier Serverless (`4.5 MB` Limit Bypass):** Accepts JSON (`base64`, Data URIs, URL-safe base64, direct `http(s)` image `url`s) *and* `multipart/form-data` uploads, with SSRF DNS/IP pinning for external fetch & delivery.
-2. **Auto Optimize + Resize + Target KB Budget:** Keep `mode: "auto"` to pick compact encodings while still obeying `resize` (`scalePercent`, `width`, `height`, `fit`) and `options.targetSizeKb`.
+2. **Auto Optimize + Separate Quality % + Resize + Target KB Budget:** Keep `mode: "auto"` to pick compact encodings while independently tuning **`quality` (`1–100%`)**, **`resize`** (`scalePercent`, `width`, `height`, `fit`), and **`targetSizeKb`**. When both `quality` and `targetSizeKb` are set, `quality` acts as the max quality ceiling and lowers automatically down to `10%` only if needed to hit your KB budget.
 3. **Flexible Delivery (`base64`, `imgbb` Never-Expire / Expiring, Authenticated `webhook`):**
    - Upload to **imgBB** using either server `IMGBB_API_KEY` or a caller's own `imgbb.apiKey` inside the JSON request body (returns links + complete official imgBB JSON).
    - Set `"expiration": 0`, `null`, or `"never"` (or leave `.env` `IMGBB_DEFAULT_EXPIRATION` blank) for **permanent never-expire** imgBB uploads.
@@ -39,7 +39,7 @@ Most image microservices force you to compromise: they compress OR upload, break
 | --- | --- |
 | **Input Formats (11)** | JPEG, PNG, WebP, AVIF, GIF, TIFF, SVG, HEIF/HEIC, BMP, ICO, JPEG XL (`.jxl`) via `base64` (standard/base64url), direct `http(s)` `url`, or `multipart/form-data` `file` |
 | **Output Formats (8 + `auto`)** | `auto`, `webp`, `avif`, `jxl` (`@jsquash/jxl/encode.js` WASM), `ico` (PNG-in-ICO `<=256px` auto-fit + `options.icoSizes`), `jpeg` (`jpg` alias), `png`, `gif`, `tiff` (`tif` alias) |
-| **Auto Optimize + Resize + Budget** | Works in **both** `mode: "auto"` and `mode: "manual"` — combine `resize.scalePercent` / `width` / `height` with `options.targetSizeKb` |
+| **Auto Optimize + Quality + Resize + Budget** | Works in **both** `mode: "auto"` and `mode: "manual"` — combine `quality` (`1–100%`, top-level or `options.quality`), `resize`, and `targetSizeKb` (`quality` works across JPEG/WebP/AVIF/JXL/PNG/ICO/GIF/TIFF) |
 | **Custom Output Naming (`name`)** | Path-traversal safe (`output.name` & case-preserving `output.filename`, max 80 chars), reused across downloads, imgBB `name`, and webhook filenames |
 | **Delivery: `base64`** | Returns base64 + optional `dataUri` (`includeDataUri: true`) |
 | **Delivery: `imgbb` (up to 32 MiB)** | `POST https://api.imgbb.com/1/upload` with caller `imgbb.apiKey` (or env `IMGBB_API_KEY`); pass `expiration: 0` / `null` / `"never"` for permanent storage; returns links + complete official JSON in `output.imgbb` |
@@ -93,8 +93,9 @@ Open:
      "name": "hero-compressed",
      "mode": "auto",
      "format": "webp",
+     "quality": 78,
      "resize": { "scalePercent": 50 },
-     "options": { "targetSizeKb": 120 },
+     "targetSizeKb": 120,
      "output": "imgbb",
      "imgbb": {
        "apiKey": "OPTIONAL_USER_OWN_IMGBB_KEY",
@@ -110,7 +111,7 @@ Open:
 2. **Headers:** `x-api-key: <key>` *(do NOT manually add `Content-Type`; Postman sets the multipart boundary automatically)*.
 3. **Body -> `form-data`:**
    - `file` (`Type: File`) -> select a local `.png`/`.jpg`/`.webp` file
-   - Optional text fields: `name`, `format`, `mode`, `output`, and JSON strings for `resize`, `options`, `imgbb` (e.g. `{"expiration": 0}`), `webhook`.
+   - Optional text fields: `name`, `format`, `mode`, `quality` (`1–100`), `targetSizeKb`, `output`, and JSON strings for `resize`, `options`, `imgbb` (e.g. `{"expiration": 0}`), `webhook`.
 
 ### Common Errors & Exact Fixes
 

@@ -88,16 +88,22 @@ describe('public static pages, root docs & zero secret leakage', () => {
     const manualIdx = indexHtml.indexOf(manualMarker);
     expect(manualIdx).toBeGreaterThan(0);
     const beforeManualHtml = indexHtml.slice(0, manualIdx);
+    const afterManualHtml = indexHtml.slice(manualIdx);
     expect(beforeManualHtml).toContain('id="scalePercent"');
     expect(beforeManualHtml).toContain('id="width"');
     expect(beforeManualHtml).toContain('id="height"');
     expect(beforeManualHtml).toContain('id="targetSizeKb"');
+    expect(beforeManualHtml).toContain('id="quality"');
+    expect(beforeManualHtml).toContain('id="qualityRange"');
+    expect(afterManualHtml).not.toContain('id="quality"');
 
     const manualBlockStart = appJs.indexOf("if (payload.mode === 'manual')");
     expect(manualBlockStart).toBeGreaterThan(0);
     const beforeManualJs = appJs.slice(0, manualBlockStart);
     expect(beforeManualJs).toContain("numOrUndefined('scalePercent')");
     expect(beforeManualJs).toContain("$('targetSizeKb')");
+    expect(beforeManualJs).toContain("numOrUndefined('quality')");
+    expect(appJs).toContain('applied.params');
   });
 
   it('documents authentication, CORS, limits, parameters, imgBB, webhook, .ico, .jxl, and snippets across docs', () => {
@@ -118,9 +124,12 @@ describe('public static pages, root docs & zero secret leakage', () => {
       expect(doc).toContain('name');
       expect(doc).toContain('IMGBB_API_KEY');
       expect(doc).toContain('scalePercent');
+      expect(doc).toContain('quality');
       expect(doc).toContain('targetSizeKb');
       expect(doc).toContain('curl');
     }
+    expect(docsHtml).toContain('ceiling');
+    expect(docMd).toContain('ceiling');
 
     expect(docsHtml).toContain('x-api-key');
     expect(docsHtml).toContain('Authorization: Bearer');

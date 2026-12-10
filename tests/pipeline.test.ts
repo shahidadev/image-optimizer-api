@@ -314,4 +314,73 @@ describe('processImageBuffer', () => {
     expect(autoResized.targetSizeReached).toBe(true);
     expect(autoResized.buffer.length).toBeLessThanOrEqual(5 * 1024);
   });
+
+  it('applies explicit quality percentage in auto mode across png, ico, gif, tiff, webp, jpeg and respects quality as targetSizeKb ceiling', async () => {
+    const raw = Buffer.allocUnsafe(120 * 120 * 4);
+    for (let i = 0; i < raw.length; i++) {
+      raw[i] = (i * 73 + (i >> 3) * 19) % 256;
+    }
+    const sample = await sharp(raw, { raw: { width: 120, height: 120, channels: 4 } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+
+    const gifSample = await (async () => {
+      const w = 120;
+      const h = 120;
+      const buf = Buffer.allocUnsafe(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          buf[i] = Math.round(127 + 127 * Math.sin(x / 17) * Math.cos(y / 19));
+          buf[i + 1] = Math.round(127 + 127 * Math.sin((x + y) / 23));
+          buf[i + 2] = Math.round(127 + 127 * Math.cos((x - y) / 13));
+          buf[i + 3] = 255;
+        }
+      }
+      return sharp(buf, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 0 }).toBuffer();
+    })();
+
+    for (const fmt of ['png', 'ico', 'gif', 'tiff', 'webp', 'jpeg'] as const) {
+      const inputBuf = fmt === 'gif' || fmt === 'tiff' ? gifSample : sample;
+      const lowQ = await processImageBuffer(
+        inputBuf,
+        { mode: 'auto', format: fmt, options: { quality: 30 } },
+        10_000_000,
+      );
+      const highQ = await processImageBuffer(
+        inputBuf,
+        { mode: 'auto', format: fmt, options: { quality: 92 } },
+        10_000_000,
+      );
+      expect(lowQ.appliedParams.quality).toBe(30);
+      expect(highQ.appliedParams.quality).toBe(92);
+      expect(lowQ.buffer.length, `expected q=30 < q=92 for ${fmt}`).toBeLessThan(highQ.buffer.length);
+    }
+
+    // Quality + generous targetSizeKb must honor quality as upper ceiling (not bump to 95)
+    const noisy = Buffer.allocUnsafe(160 * 160 * 3);
+    for (let i = 0; i < noisy.length; i++) {
+      noisy[i] = (i * 73 + (i >> 3) * 19) % 256;
+    }
+    const noisyPng = await sharp(noisy, { raw: { width: 160, height: 160, channels: 3 } }).png().toBuffer();
+
+    const capped = await processImageBuffer(
+      noisyPng,
+      { mode: 'auto', format: 'jpeg', options: { quality: 65, targetSizeKb: 500 } },
+      10_000_000,
+    );
+    expect(capped.targetSizeReached).toBe(true);
+    expect(capped.appliedParams.quality).toBe(65);
+
+    // Quality + tight targetSizeKb steps down below quality ceiling (down to floor 10) to meet size budget
+    const tightened = await processImageBuffer(
+      noisyPng,
+      { mode: 'auto', format: 'jpeg', options: { quality: 90, targetSizeKb: 4 } },
+      10_000_000,
+    );
+    expect(tightened.targetSizeReached).toBe(true);
+    expect(tightened.buffer.length).toBeLessThanOrEqual(4 * 1024);
+    expect(Number(tightened.appliedParams.quality)).toBeLessThan(90);
+    expect(Number(tightened.appliedParams.quality)).toBeGreaterThanOrEqual(10);
+  });
 });

@@ -207,23 +207,25 @@ function buildEncoderParams(
 
   if (targetFormat === 'png' || targetFormat === 'ico') {
     const lossless = opts.lossless === true;
+    const autoQuantize = !lossless && (mode === 'auto' || q !== undefined);
+    const effectivePalette =
+      opts.palette !== undefined ? (lossless ? false : opts.palette) : autoQuantize;
     const base =
       mode === 'auto'
         ? {
-            palette: !lossless,
+            palette: effectivePalette,
             quality: 88,
             compressionLevel: 9,
-            adaptiveFiltering: true,
+            adaptiveFiltering: !effectivePalette,
             effort: 7,
           }
         : {
-            palette: opts.palette ?? false,
+            palette: effectivePalette,
             compressionLevel: 9,
-            adaptiveFiltering: true,
+            adaptiveFiltering: !effectivePalette,
           };
     return {
       ...base,
-      ...(opts.palette !== undefined ? { palette: lossless ? false : opts.palette } : {}),
       ...(opts.compressionLevel !== undefined ? { compressionLevel: opts.compressionLevel } : {}),
       ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
       ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
@@ -294,23 +296,40 @@ function buildEncoderParams(
       mode === 'auto'
         ? { effort: 7, colours: 256, dither: 1.0 }
         : { effort: 7, colours: 256 };
+    const mappedColours =
+      opts.colours ??
+      (q !== undefined && opts.lossless !== true
+        ? Math.max(8, Math.min(256, Math.round(4 + 252 * Math.pow(q / 100, 1.5))))
+        : undefined);
+    const mappedDither = opts.dither ?? (q !== undefined && q < 50 ? 0 : undefined);
     return {
       ...base,
       ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 1, 10) } : {}),
-      ...(opts.colours !== undefined ? { colours: opts.colours } : {}),
-      ...(opts.dither !== undefined ? { dither: opts.dither } : {}),
+      ...(mappedColours !== undefined ? { colours: mappedColours } : {}),
+      ...(mappedDither !== undefined ? { dither: mappedDither } : {}),
+      ...(q !== undefined ? { quality: q } : {}),
     };
   }
 
   // tiff
+  const defaultTiffCompression =
+    opts.lossless === true
+      ? ('lzw' as const)
+      : q !== undefined
+        ? ('webp' as const)
+        : mode === 'auto'
+          ? decoded.hasAlpha
+            ? ('lzw' as const)
+            : ('webp' as const)
+          : ('lzw' as const);
   const base =
-    mode === 'auto'
+    mode === 'auto' || q !== undefined
       ? {
-          compression: decoded.hasAlpha ? ('lzw' as const) : ('webp' as const),
+          compression: defaultTiffCompression,
           quality: 82,
         }
       : {
-          compression: 'lzw' as const,
+          compression: defaultTiffCompression,
         };
   return {
     ...base,
@@ -341,6 +360,7 @@ async function encodePngFrame(
   if (
     mode === 'auto' &&
     qualityOverride === undefined &&
+    opts.quality === undefined &&
     opts.palette === undefined &&
     opts.lossless !== true &&
     opts.targetSizeKb === undefined
@@ -473,8 +493,10 @@ async function encodeOnce(
     else if (targetFormat === 'png') chain = chain.png(params);
     else if (targetFormat === 'webp') chain = chain.webp(params);
     else if (targetFormat === 'avif') chain = chain.avif(params);
-    else if (targetFormat === 'gif') chain = chain.gif(params);
-    else chain = chain.tiff(params);
+    else if (targetFormat === 'gif') {
+      const { quality: _gifQuality, ...sharpGifParams } = params;
+      chain = chain.gif(sharpGifParams);
+    } else chain = chain.tiff(params);
 
     const { data, info } = await chain.toBuffer({ resolveWithObject: true });
     return { data, info, params };
@@ -496,25 +518,26 @@ async function encodeWithTargetSize(
       ? { ...opts, lossless: false, palette: true }
       : { ...opts, lossless: false };
 
-  if (targetFormat === 'gif') {
-    const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts);
-    return { ...attempt, targetSizeReached: attempt.data.length <= targetBytes };
-  }
-
-  const lowAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, 25);
-  if (lowAttempt.data.length > targetBytes) {
-    return { ...lowAttempt, targetSizeReached: false };
-  }
-
-  const highAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, 95);
+  const capQuality = Math.min(100, Math.max(1, Math.round(opts.quality ?? 95)));
+  const highAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, capQuality);
   if (highAttempt.data.length <= targetBytes) {
     return { ...highAttempt, targetSizeReached: true };
   }
 
-  let lo = 26;
-  let hi = 94;
+  const minQuality = Math.min(10, capQuality);
+  if (capQuality <= minQuality) {
+    return { ...highAttempt, targetSizeReached: false };
+  }
+
+  const lowAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, minQuality);
+  if (lowAttempt.data.length > targetBytes) {
+    return { ...lowAttempt, targetSizeReached: false };
+  }
+
+  let lo = minQuality + 1;
+  let hi = capQuality - 1;
   let best = lowAttempt;
-  for (let step = 0; step < 5 && lo <= hi; step++) {
+  for (let step = 0; step < 6 && lo <= hi; step++) {
     const mid = Math.floor((lo + hi) / 2);
     const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, mid);
     if (attempt.data.length <= targetBytes) {
@@ -648,6 +671,7 @@ export async function processImageBuffer(
     if (
       mode === 'auto' &&
       fmt === 'png' &&
+      opts.quality === undefined &&
       opts.palette === undefined &&
       opts.lossless !== true
     ) {

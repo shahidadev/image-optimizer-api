@@ -23,6 +23,11 @@
   const icoSizesInput = $('icoSizes');
   const imageNameInput = $('imageName');
   const manualSection = $('manualSection');
+  const qualityInput = $('quality');
+  const qualityRange = $('qualityRange');
+  const qualityBadge = $('qualityBadge');
+  const qualityAutoBtn = $('qualityAutoBtn');
+  const targetSizeKbInput = $('targetSizeKb');
   const outputType = $('outputType');
   const base64Panel = $('base64Panel');
   const imgbbPanel = $('imgbbPanel');
@@ -122,11 +127,35 @@
     });
   });
 
+  function syncQualityDisplay() {
+    const raw = qualityInput.value.trim();
+    if (!raw) {
+      qualityRange.value = '80';
+      qualityBadge.textContent = targetSizeKbInput.value.trim() ? 'Auto (KB target)' : 'Auto';
+      return;
+    }
+    const val = Math.min(100, Math.max(1, Math.round(Number(raw))));
+    if (Number.isFinite(val)) {
+      qualityRange.value = String(val);
+      qualityBadge.textContent = targetSizeKbInput.value.trim() ? `${val}% max ceiling` : `${val}%`;
+    }
+  }
+
   modeSelect.addEventListener('change', syncConditionalPanels);
   formatSelect.addEventListener('change', syncConditionalPanels);
   outputType.addEventListener('change', syncConditionalPanels);
   imgbbNeverExpire.addEventListener('change', syncConditionalPanels);
   imgbbApiKey.addEventListener('input', syncConditionalPanels);
+  qualityRange.addEventListener('input', () => {
+    qualityInput.value = qualityRange.value;
+    syncQualityDisplay();
+  });
+  qualityInput.addEventListener('input', syncQualityDisplay);
+  targetSizeKbInput.addEventListener('input', syncQualityDisplay);
+  qualityAutoBtn.addEventListener('click', () => {
+    qualityInput.value = '';
+    syncQualityDisplay();
+  });
   webhookPayloadFormat.addEventListener('change', () => {
     webhookMethod.value = webhookPayloadFormat.value === 'binary' ? 'PUT' : 'POST';
     syncConditionalPanels();
@@ -308,12 +337,19 @@
     if (parsedIcoSizes) {
       options.icoSizes = parsedIcoSizes;
     }
+    const q = numOrUndefined('quality');
+    if (q !== undefined) {
+      const qInt = Math.round(q);
+      if (qInt < 1 || qInt > 100) {
+        throw new Error('Quality percentage must be between 1 and 100.');
+      }
+      options.quality = qInt;
+    }
     if ($('targetSizeKb').value.trim()) {
       options.targetSizeKb = Number($('targetSizeKb').value);
     }
 
     if (payload.mode === 'manual') {
-      if ($('quality').value.trim()) options.quality = Math.round(Number($('quality').value));
       if ($('effort').value.trim()) options.effort = Math.round(Number($('effort').value));
       if ($('chromaSubsampling').value) options.chromaSubsampling = $('chromaSubsampling').value;
       if ($('compressionLevel').value.trim()) {
@@ -454,7 +490,15 @@
       responseJsonPanel.classList.remove('hidden');
     }
 
-    appliedSummary.textContent = `Pipeline: ${applied.mode} | steps: ${applied.pipeline.join(' -> ')}${applied.sizeGuardTriggered ? ' | size-guard active' : ''}`;
+    const appliedQuality =
+      applied.params && typeof applied.params.quality === 'number'
+        ? ` | quality: ${applied.params.quality}%`
+        : '';
+    const targetStatus =
+      applied.targetSizeReached !== undefined
+        ? ` | target KB: ${applied.targetSizeReached ? 'reached' : 'best-effort'}`
+        : '';
+    appliedSummary.textContent = `Pipeline: ${applied.mode} | steps: ${applied.pipeline.join(' -> ')}${appliedQuality}${targetStatus}${applied.sizeGuardTriggered ? ' | size-guard active' : ''}`;
   }
 
   $('processForm').addEventListener('submit', async (e) => {
@@ -562,6 +606,7 @@
     }
   });
 
+  syncQualityDisplay();
   syncConditionalPanels();
   loadChallenge();
 })();

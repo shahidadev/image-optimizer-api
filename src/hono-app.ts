@@ -185,6 +185,14 @@ async function readProcessBody(c: Context, maxImageBytes: number): Promise<unkno
     out.includeDataUri = incUri.trim().toLowerCase() === 'true' || incUri.trim() === '1';
   }
 
+  for (const numKey of ['quality', 'targetSizeKb'] as const) {
+    const v = form.get(numKey);
+    if (typeof v === 'string' && v.trim() !== '') {
+      const n = Number(v);
+      out[numKey] = Number.isFinite(n) ? n : v;
+    }
+  }
+
   for (const jsonKey of ['resize', 'options', 'imgbb', 'webhook'] as const) {
     const v = form.get(jsonKey);
     if (typeof v === 'string' && v.trim() !== '') {
@@ -346,6 +354,15 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
           })
         ).buffer;
 
+    const mergedOptions =
+      payload.quality !== undefined || payload.targetSizeKb !== undefined
+        ? {
+            ...payload.options,
+            ...(payload.quality !== undefined ? { quality: payload.quality } : {}),
+            ...(payload.targetSizeKb !== undefined ? { targetSizeKb: payload.targetSizeKb } : {}),
+          }
+        : payload.options;
+
     const result = await processImageBuffer(
       inputBuffer,
       {
@@ -353,7 +370,7 @@ export function createApp(deps: CreateAppDeps = {}): Hono {
         format: payload.format,
         mode: payload.mode,
         resize: payload.resize,
-        options: payload.options,
+        options: mergedOptions,
       },
       config.maxInputPixels,
     );

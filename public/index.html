@@ -177,7 +177,21 @@
           </div>
 
           <div id="sizingSection" class="section-box">
-            <h3>Resize &amp; Target Size (Auto &amp; Manual)</h3>
+            <h3>Quality, Target Size &amp; Resize (Auto &amp; Manual)</h3>
+            <div class="quality-box">
+              <div class="quality-head">
+                <label for="qualityRange" class="lbl" style="margin:0; font-size:0.86rem; font-weight:500;">Quality % (1-100)</label>
+                <div class="quality-meta">
+                  <span id="qualityBadge" class="badge-pill">Auto</span>
+                  <button type="button" class="btn-inline" id="qualityAutoBtn" title="Reset quality to smart format default">Auto</button>
+                </div>
+              </div>
+              <div class="quality-controls">
+                <input type="range" id="qualityRange" min="1" max="100" value="80" aria-label="Quality percentage slider" />
+                <input type="number" id="quality" min="1" max="100" placeholder="auto" aria-label="Quality percentage number" />
+              </div>
+              <div class="muted" style="font-size:0.78rem; margin-top:0.25rem;">Separate from Resize &amp; Target Size: leave blank for smart auto quality, or set 1-100% (acts as max quality ceiling when Target Size KB is set).</div>
+            </div>
             <div class="row-3">
               <label class="field">
                 <span class="lbl">Scale %</span>
@@ -217,12 +231,12 @@
             <h3>Advanced Encoder Options</h3>
             <div class="row-2">
               <label class="field">
-                <span class="lbl">Quality (1-100)</span>
-                <input type="number" id="quality" min="1" max="100" placeholder="auto" />
-              </label>
-              <label class="field">
                 <span class="lbl">Effort (0-9)</span>
                 <input type="number" id="effort" min="0" max="9" placeholder="auto (4)" />
+              </label>
+              <label class="field">
+                <span class="lbl">Background (alpha flatten)</span>
+                <input type="text" id="background" value="#ffffff" placeholder="#ffffff" />
               </label>
             </div>
 
@@ -248,13 +262,6 @@
                   <option value="jpeg">jpeg</option>
                   <option value="webp">webp</option>
                 </select>
-              </label>
-            </div>
-
-            <div class="row-2">
-              <label class="field">
-                <span class="lbl">Background (alpha flatten)</span>
-                <input type="text" id="background" value="#ffffff" placeholder="#ffffff" />
               </label>
             </div>
 
