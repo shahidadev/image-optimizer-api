@@ -79,12 +79,12 @@ This document provides the full engineering reference for **Image Optimizer API*
 | `icoSizes` | `number[]` (1–6 ints, `1–256`) | Encodes multi-frame PNG-in-ICO favicon cleanly (valid only with `format: "ico"` and without `resize`). |
 | `lossless` | boolean | Enables lossless compression (WebP, AVIF, PNG, JXL). |
 | `nearLossless` | boolean | WebP near-lossless quantization mode. |
-| `effort` | int `0–9` | Encoder CPU effort (PNG, WebP, AVIF, GIF, JXL; defaults to `4` or JXL-tuned value). |
+| `effort` | int `0–9` | Encoder CPU effort (WebP uses `6` up to 4 MP and `5` above; AVIF/JXL use `6` at &le;0.5 MP and `4` above; PNG/GIF default `7`). |
 | `mozjpeg` / `progressive` | boolean | JPEG optimization & progressive scan (`default true`). |
 | `chromaSubsampling` | `"4:2:0"` \| `"4:4:4"` | JPEG chroma subsampling mode. |
-| `palette` / `colours` / `dither` | bool / `2–256` / `0–1` | PNG quantization and GIF palette tuning. |
+| `palette` / `colours` / `dither` | bool / `2–256` / `0–1` | PNG quantization (`adaptiveFiltering: false` when quantized) and GIF palette tuning. |
 | `compressionLevel` | int `0–9` | PNG zlib compression level. |
-| `alphaQuality` / `smartSubsample` / `webpPreset` | `0–100` / bool / enum | WebP alpha plane quality, subsampling, and tuning preset (`default|photo|picture|drawing|icon|text`). |
+| `alphaQuality` / `smartSubsample` / `webpPreset` | `0–100` / bool / enum | WebP alpha plane quality (defaults to `quality`, with `smartDeblock: true` for lossy / `minSize: true` for lossless), subsampling, and tuning preset (`default|photo|picture|drawing|icon|text`). |
 | `tiffCompression` | `"lzw"` \| `"deflate"` \| `"jpeg"` \| `"webp"` | TIFF output codec. |
 | `stripMetadata` / `autoOrient` | boolean | Strip EXIF/IPTC/XMP (`default true`), apply EXIF orientation (`default true`). |
 | `background` | string | Hex / `rgb()` / `rgba()` / named color used when flattening alpha for opaque formats (`default "#ffffff"`). |

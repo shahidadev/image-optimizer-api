@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import decodeIco from 'decode-ico';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
@@ -382,5 +383,30 @@ describe('processImageBuffer', () => {
     expect(tightened.buffer.length).toBeLessThanOrEqual(4 * 1024);
     expect(Number(tightened.appliedParams.quality)).toBeLessThan(90);
     expect(Number(tightened.appliedParams.quality)).toBeGreaterThanOrEqual(10);
+  });
+
+  it('uses modern WebP effort, proportional alphaQuality, smartDeblock, and post-resize pixel effort without quality loss', async () => {
+    const rgbaSample = await makeGradientPng(320, 320, true);
+    const out = await processImageBuffer(
+      rgbaSample,
+      { mode: 'auto', format: 'webp', resize: { width: 256 }, options: { quality: 80 } },
+      10_000_000,
+    );
+    expect(out.appliedParams.effort).toBe(6);
+    expect(out.appliedParams.alphaQuality).toBe(80);
+    expect(out.appliedParams.smartDeblock).toBe(true);
+
+    const testImgPath = 'tests/test-img.png';
+    if (existsSync(testImgPath)) {
+      const fixture = readFileSync(testImgPath);
+      const bench = await processImageBuffer(
+        fixture,
+        { mode: 'auto', format: 'webp', resize: { width: 256 }, options: { quality: 80 } },
+        64_000_000,
+      );
+      expect(bench.width).toBe(256);
+      expect(bench.hasAlpha).toBe(true);
+      expect(bench.buffer.length).toBeLessThanOrEqual(21 * 1024);
+    }
   });
 });

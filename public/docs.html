@@ -81,8 +81,8 @@
           <tr><td><code>options.lossless / nearLossless</code></td><td>boolean</td><td><code>false</code></td><td>Lossless mode (WebP/AVIF/PNG/JXL) or WebP near-lossless.</td></tr>
           <tr><td><code>options.mozjpeg / progressive / chromaSubsampling</code></td><td>bool / enum</td><td><code>true / true / 4:2:0</code></td><td>JPEG compression and subsampling (<code>4:2:0</code> or <code>4:4:4</code>).</td></tr>
           <tr><td><code>options.palette / colours / compressionLevel / dither</code></td><td>bool / num</td><td>auto</td><td>PNG quantization (<code>libimagequant</code>) &amp; GIF palette tuning.</td></tr>
-          <tr><td><code>options.alphaQuality / smartSubsample / webpPreset</code></td><td>num / bool / enum</td><td><code>90 / true / default</code></td><td>WebP alpha layer quality &amp; preset tuning.</td></tr>
-          <tr><td><code>options.effort / tiffCompression</code></td><td>int (0–9) / enum</td><td><code>4 / auto</code></td><td>Encoder effort (PNG/WebP/AVIF/GIF/JXL) or TIFF codec (<code>lzw|deflate|jpeg|webp</code>).</td></tr>
+          <tr><td><code>options.alphaQuality / smartSubsample / webpPreset</code></td><td>num / bool / enum</td><td><code>matches quality / true / default</code></td><td>WebP alpha layer quality (defaults proportionally to <code>quality</code> with <code>smartDeblock</code> + effort <code>6</code>), chroma subsampling, and tuning preset.</td></tr>
+          <tr><td><code>options.effort / tiffCompression</code></td><td>int (0–9) / enum</td><td><code>pixel-adaptive / auto</code></td><td>Encoder CPU effort (WebP defaults to <code>6</code> up to 4 MP, AVIF/JXL use <code>6</code> at &le;0.5 MP and <code>4</code> above, PNG/GIF use <code>7</code>) or TIFF codec (<code>lzw|deflate|jpeg|webp</code>).</td></tr>
           <tr><td><code>options.stripMetadata / autoOrient / background</code></td><td>bool / string</td><td><code>true / true / #ffffff</code></td><td>Strip EXIF/XMP/IPTC, apply EXIF rotation, and flatten alpha color for opaque formats.</td></tr>
         </tbody>
       </table>

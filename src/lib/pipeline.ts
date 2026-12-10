@@ -179,8 +179,9 @@ function buildEncoderParams(
   decoded: DecodedInput,
   opts: CompressionOptions,
   qualityOverride?: number,
+  outputPixels?: number,
 ): Record<string, unknown> {
-  const pixels = decoded.width * decoded.height;
+  const pixels = outputPixels ?? decoded.width * decoded.height;
   const q = qualityOverride ?? opts.quality;
 
   if (targetFormat === 'jpeg') {
@@ -235,18 +236,17 @@ function buildEncoderParams(
   }
 
   if (targetFormat === 'webp') {
-    const base =
-      mode === 'auto'
-        ? {
-            quality: 82,
-            alphaQuality: 90,
-            smartSubsample: true,
-            effort: 4,
-          }
-        : {
-            quality: 82,
-            effort: 4,
-          };
+    const resolvedQuality = q ?? (mode === 'auto' ? (pixels > 4_000_000 ? 78 : 82) : 82);
+    const isLossless = opts.lossless === true || opts.nearLossless === true;
+    const effort = pixels > 4_000_000 ? 5 : 6;
+    const base = {
+      quality: resolvedQuality,
+      effort,
+      ...(mode === 'auto' ? { smartSubsample: true } : {}),
+      ...(isLossless
+        ? { minSize: true }
+        : { alphaQuality: resolvedQuality, smartDeblock: true }),
+    };
     return {
       ...base,
       ...(opts.alphaQuality !== undefined ? { alphaQuality: opts.alphaQuality } : {}),
@@ -255,21 +255,21 @@ function buildEncoderParams(
       ...(opts.effort !== undefined ? { effort: clampEffort(opts.effort, 0, 6) } : {}),
       ...(opts.smartSubsample !== undefined ? { smartSubsample: opts.smartSubsample } : {}),
       ...(opts.webpPreset !== undefined ? { preset: opts.webpPreset } : {}),
-      ...(q !== undefined ? { quality: q } : {}),
     };
   }
 
   if (targetFormat === 'avif') {
+    const defaultEffort = pixels <= 500_000 ? 6 : 4;
     const base =
       mode === 'auto'
         ? {
             quality: 58,
-            effort: 4,
+            effort: defaultEffort,
             chromaSubsampling: '4:2:0' as const,
           }
         : {
             quality: 58,
-            effort: 4,
+            effort: defaultEffort,
           };
     return {
       ...base,
@@ -283,9 +283,10 @@ function buildEncoderParams(
   if (targetFormat === 'jxl') {
     const lossless = opts.lossless === true;
     const baseQuality = mode === 'auto' ? 78 : 75;
+    const defaultEffort = pixels <= 500_000 ? 6 : 4;
     return {
       quality: lossless ? 100 : (q ?? baseQuality),
-      effort: clampEffort(opts.effort, 1, 9) ?? 4,
+      effort: clampEffort(opts.effort, 1, 9) ?? defaultEffort,
       lossless,
       progressive: opts.progressive ?? false,
     };
@@ -388,10 +389,11 @@ async function encodeOnce(
   mode: 'auto' | 'manual',
   opts: CompressionOptions,
   qualityOverride?: number,
+  outputPixels?: number,
 ): Promise<EncodedAttempt> {
   try {
     if (targetFormat === 'jxl') {
-      const params = buildEncoderParams('jxl', mode, decoded, opts, qualityOverride) as {
+      const params = buildEncoderParams('jxl', mode, decoded, opts, qualityOverride, outputPixels) as {
         quality: number;
         effort: number;
         lossless: boolean;
@@ -487,7 +489,7 @@ async function encodeOnce(
       chain = chain.flatten({ background: opts.background ?? '#ffffff' });
     }
 
-    const params = buildEncoderParams(targetFormat, mode, decoded, opts, qualityOverride);
+    const params = buildEncoderParams(targetFormat, mode, decoded, opts, qualityOverride, outputPixels);
 
     if (targetFormat === 'jpeg') chain = chain.jpeg(params);
     else if (targetFormat === 'png') chain = chain.png(params);
@@ -511,6 +513,7 @@ async function encodeWithTargetSize(
   decoded: DecodedInput,
   mode: 'auto' | 'manual',
   opts: CompressionOptions,
+  outputPixels?: number,
 ): Promise<EncodedAttempt & { targetSizeReached: boolean }> {
   const targetBytes = Math.round((opts.targetSizeKb ?? 0) * 1024);
   const adjustedOpts: CompressionOptions =
@@ -519,7 +522,7 @@ async function encodeWithTargetSize(
       : { ...opts, lossless: false };
 
   const capQuality = Math.min(100, Math.max(1, Math.round(opts.quality ?? 95)));
-  const highAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, capQuality);
+  const highAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, capQuality, outputPixels);
   if (highAttempt.data.length <= targetBytes) {
     return { ...highAttempt, targetSizeReached: true };
   }
@@ -529,7 +532,7 @@ async function encodeWithTargetSize(
     return { ...highAttempt, targetSizeReached: false };
   }
 
-  const lowAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, minQuality);
+  const lowAttempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, minQuality, outputPixels);
   if (lowAttempt.data.length > targetBytes) {
     return { ...lowAttempt, targetSizeReached: false };
   }
@@ -539,7 +542,7 @@ async function encodeWithTargetSize(
   let best = lowAttempt;
   for (let step = 0; step < 6 && lo <= hi; step++) {
     const mid = Math.floor((lo + hi) / 2);
-    const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, mid);
+    const attempt = await encodeOnce(base, targetFormat, decoded, mode, adjustedOpts, mid, outputPixels);
     if (attempt.data.length <= targetBytes) {
       best = attempt;
       lo = mid + 1;
@@ -639,9 +642,11 @@ export async function processImageBuffer(
 
     if (targetFormat === 'ico' && !opts.icoSizes?.length && (estW > 256 || estH > 256)) {
       const cap = Math.min(256 / estW, 256 / estH);
+      estW = Math.max(1, Math.round(estW * cap));
+      estH = Math.max(1, Math.round(estH * cap));
       base = base.resize({
-        width: Math.max(1, Math.round(estW * cap)),
-        height: Math.max(1, Math.round(estH * cap)),
+        width: estW,
+        height: estH,
         fit,
         withoutEnlargement: noUpscale,
       });
@@ -650,6 +655,9 @@ export async function processImageBuffer(
     }
     pipelineSteps.push('resize');
   } else if (targetFormat === 'ico' && !opts.icoSizes?.length && (orientedW > 256 || orientedH > 256)) {
+    const cap = Math.min(256 / orientedW, 256 / orientedH);
+    estW = Math.max(1, Math.round(orientedW * cap));
+    estH = Math.max(1, Math.round(orientedH * cap));
     base = base.resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true });
     pipelineSteps.push('resize');
   }
@@ -658,12 +666,13 @@ export async function processImageBuffer(
     base = base.keepMetadata();
   }
 
+  const outputPixels = estW * estH;
   let attempt: EncodedAttempt;
   let targetSizeReached: boolean | undefined;
 
   const runEncode = async (fmt: ConcreteFormat): Promise<EncodedAttempt> => {
     if (opts.targetSizeKb !== undefined) {
-      const targeted = await encodeWithTargetSize(base, fmt, decoded, mode, opts);
+      const targeted = await encodeWithTargetSize(base, fmt, decoded, mode, opts, outputPixels);
       targetSizeReached = targeted.targetSizeReached;
       return targeted;
     }
@@ -676,13 +685,13 @@ export async function processImageBuffer(
       opts.lossless !== true
     ) {
       const [paletted, lossless] = await Promise.all([
-        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: true }),
-        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: false }),
+        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: true }, undefined, outputPixels),
+        encodeOnce(base, 'png', decoded, mode, { ...opts, palette: false }, undefined, outputPixels),
       ]);
       return paletted.data.length <= lossless.data.length ? paletted : lossless;
     }
 
-    return encodeOnce(base, fmt, decoded, mode, opts);
+    return encodeOnce(base, fmt, decoded, mode, opts, undefined, outputPixels);
   };
 
   attempt = await runEncode(targetFormat);
